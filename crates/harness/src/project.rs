@@ -30,6 +30,33 @@ pub struct ProjectInfo {
     pub notes: String,
     /// The plugins (MCP programs) this project uses; None = every enabled plugin.
     pub plugins: Option<Vec<String>>,
+    /// Project mode: the bot (id) that manages the project; empty = not chosen yet.
+    pub manager: String,
+    /// Where the manager sits on the project diagram.
+    pub manager_pos: [f32; 2],
+    /// The teams and bots the manager hands work to, each with its assignment.
+    pub members: Vec<ProjectMember>,
+}
+
+/// Who a project member is: one of the user's bots, or a saved team (through its lead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberKind {
+    #[default]
+    Bot,
+    Team,
+}
+
+/// A team or bot on the project diagram, linked to the manager by its assignment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ProjectMember {
+    pub kind: MemberKind,
+    /// The bot's id, or the team's name.
+    pub id: String,
+    /// The assignment or job description: what this member does in the project.
+    pub assignment: String,
+    pub pos: [f32; 2],
 }
 
 impl ProjectInfo {
@@ -41,7 +68,7 @@ impl ProjectInfo {
 
 impl Default for ProjectInfo {
     fn default() -> Self {
-        ProjectInfo { name: "Untitled".into(), description: String::new(), standards: vec![], team: crate::config::default_team().name, notes: String::new(), plugins: None }
+        ProjectInfo { name: "Untitled".into(), description: String::new(), standards: vec![], team: crate::config::default_team().name, notes: String::new(), plugins: None, manager: String::new(), manager_pos: [60.0, 200.0], members: vec![] }
     }
 }
 
@@ -177,6 +204,36 @@ impl Project {
         write_json(&self.dir.join("project.json"), &self.info, false)
     }
 
+    /// The projects in a folder (each subfolder with a project.json), newest change first.
+    pub fn list_in(root: &Path) -> Vec<Project> {
+        let mut out: Vec<(std::time::SystemTime, Project)> = std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join("project.json").is_file())
+            .filter_map(|e| {
+                let t = std::fs::metadata(e.path().join("project.json")).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                Project::open(&e.path()).ok().map(|p| (t, p))
+            })
+            .collect();
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// Moves the project folder to the Trash (macOS), the Recycle Bin (Windows) or the XDG
+    /// trash (Linux), so a deleted project can be restored. Refuses a folder that is not a
+    /// project.
+    pub fn trash(dir: &Path) -> Result<(), String> {
+        if !dir.join("project.json").is_file() {
+            return Err(format!("{} is not a project folder", dir.display()));
+        }
+        trash_folder(dir)
+    }
+
+    /// The project's own conversation with its manager in project mode.
+    pub const MANAGER_CHAT_KEY: &'static str = "project-manager";
+    pub const MANAGER_CHAT_FILE: &'static str = "chat-project-manager.json";
+
     pub fn folder(&self, k: ArtifactKind) -> PathBuf {
         self.dir.join(k.folder())
     }
@@ -301,6 +358,70 @@ pub fn clip(s: &str, max_chars: usize) -> String {
 
 pub fn is_image(p: &Path) -> bool {
     matches!(p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"))
+}
+
+
+#[cfg(target_os = "macos")]
+fn trash_folder(dir: &Path) -> Result<(), String> {
+    // the Finder moves it, so "Put Back" works
+    let script = format!("tell application \"Finder\" to delete (POSIX file \"{}\" as alias)", dir.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
+    // the first time macOS asks whether TellusHive may control the Finder; a request that is
+    // not answered in 20 s falls back to moving the folder into ~/.Trash itself
+    if let Ok(mut child) = std::process::Command::new("osascript").args(["-e", &script]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        let start = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) if st.success() && !dir.exists() => return Ok(()),
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() < std::time::Duration::from_secs(20) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
+        }
+    }
+    // without Finder automation permission: ~/.Trash directly
+    let trash = dirs::home_dir().unwrap_or_default().join(".Trash");
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+    let mut to = trash.join(&name);
+    let mut n = 2;
+    while to.exists() {
+        to = trash.join(format!("{name} {n}"));
+        n += 1;
+    }
+    std::fs::rename(dir, &to).map_err(|e| format!("could not move {} to the Trash: {e}", dir.display()))
+}
+
+#[cfg(windows)]
+fn trash_folder(dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let p = dir.display().to_string().replace('\'', "''");
+    let cmd = format!("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{p}', 'OnlyErrorDialogs', 'SendToRecycleBin')");
+    let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &cmd]).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+    if out.status.success() && !dir.exists() {
+        Ok(())
+    } else {
+        Err(format!("could not move {} to the Recycle Bin: {}", dir.display(), String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn trash_folder(dir: &Path) -> Result<(), String> {
+    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".local/share")).join("Trash");
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+    std::fs::create_dir_all(base.join("files")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(base.join("info")).map_err(|e| e.to_string())?;
+    let mut to = base.join("files").join(&name);
+    let mut n = 2;
+    while to.exists() {
+        to = base.join("files").join(format!("{name}.{n}"));
+        n += 1;
+    }
+    let info = format!("[Trash Info]\nPath={}\nDeletionDate=\n", dir.display());
+    let _ = std::fs::write(base.join("info").join(format!("{}.trashinfo", to.file_name().unwrap_or_default().to_string_lossy())), info);
+    std::fs::rename(dir, &to).map_err(|e| format!("could not move {} to the trash: {e}", dir.display()))
 }
 
 #[cfg(test)]

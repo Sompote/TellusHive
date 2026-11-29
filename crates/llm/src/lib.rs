@@ -185,10 +185,8 @@ impl Provider {
             return Some(self.api_key.trim().to_string());
         }
         if !self.key_env.is_empty() {
-            if let Ok(k) = std::env::var(&self.key_env) {
-                if !k.trim().is_empty() {
-                    return Some(k.trim().to_string());
-                }
+            if let Some(k) = env_var(&self.key_env) {
+                return Some(k);
             }
         }
         None
@@ -197,6 +195,48 @@ impl Provider {
     fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url.trim_end_matches('/'), path)
     }
+}
+
+/// Variables the process did not inherit but the user's login has: a window started from the
+/// Finder or the Dock does not get what `~/.zshrc` exports, and a Windows window keeps the
+/// environment of the moment Explorer started. Filled once by the provider scan.
+static LOGIN_ENV: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+
+/// Adds variables read from the login shell or the registry (existing ones are replaced).
+pub fn set_login_env(vars: std::collections::HashMap<String, String>) {
+    let lock = LOGIN_ENV.get_or_init(Default::default);
+    if let Ok(mut m) = lock.write() {
+        m.extend(vars);
+    }
+}
+
+/// A non-empty variable: the process environment first, then the login environment.
+pub fn env_var(name: &str) -> Option<String> {
+    if let Some(v) = std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        return Some(v);
+    }
+    LOGIN_ENV.get()?.read().ok()?.get(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The model list of an OpenAI-compatible server, with a short timeout for scans: `Ok` with
+/// the ids (sorted), or the error ("HTTP 401: …" for a rejected key, a connection error for a
+/// server that is not running).
+pub fn probe_models(base_url: &str, key: Option<&str>, timeout: Duration) -> Result<Vec<String>, String> {
+    let a = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(3))).timeout(timeout).build();
+    let mut req = a.get(&format!("{}/models", base_url.trim_end_matches('/')));
+    if let Some(k) = key {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+        // Anthropic's OpenAI-compatible API also takes its own header
+        if base_url.contains("anthropic.com") {
+            req = req.set("x-api-key", k).set("anthropic-version", "2023-06-01");
+        }
+    }
+    let v: Value = req.call().map_err(http_error)?.into_json().map_err(|e| e.to_string())?;
+    let list = v.get("data").or_else(|| v.get("models")).and_then(|d| d.as_array()).cloned().unwrap_or_default();
+    let mut out: Vec<String> = list.iter().filter_map(|m| m.get("id").or_else(|| m.get("name")).and_then(|i| i.as_str()).map(|s| s.trim_start_matches("models/").to_string())).collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// Base URL of the Vast.ai preset until the engineer enters the instance's address.

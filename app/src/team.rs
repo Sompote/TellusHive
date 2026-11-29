@@ -118,14 +118,14 @@ fn delete_agent(team: &mut TeamSpec, id: &str) -> bool {
     true
 }
 
-fn link_points(ra: Rect, rb: Rect) -> [Pos2; 4] {
+pub fn link_points(ra: Rect, rb: Rect) -> [Pos2; 4] {
     let s = Pos2::new(ra.right(), ra.center().y);
     let e = Pos2::new(rb.left(), rb.center().y);
     let k = ((e.x - s.x).abs() * 0.5).max(70.0);
     [s, s + Vec2::new(k, 0.0), e - Vec2::new(k, 0.0), e]
 }
 
-fn bezier(p: &[Pos2; 4], t: f32) -> Pos2 {
+pub fn bezier(p: &[Pos2; 4], t: f32) -> Pos2 {
     let u = 1.0 - t;
     let v = p[0].to_vec2() * (u * u * u) + p[1].to_vec2() * (3.0 * u * u * t) + p[2].to_vec2() * (3.0 * u * t * t) + p[3].to_vec2() * (t * t * t);
     v.to_pos2()

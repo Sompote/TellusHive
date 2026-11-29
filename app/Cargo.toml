@@ -19,6 +19,7 @@ eframe = "0.31"
 egui_extras = { version = "0.31", features = ["svg", "image", "file"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.17"
+hayro = "0.7.1"
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true

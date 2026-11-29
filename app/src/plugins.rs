@@ -30,41 +30,7 @@ pub struct PluginsView {
     json_msg: Option<(bool, String)>,
 }
 
-/// One server in the `mcpServers` style that Claude Desktop, Claude Code and Cursor use.
-fn server_from_json(name: &str, v: &serde_json::Value, notes: &mut Vec<String>) -> Result<ServerConfig, String> {
-    let o = v.as_object().ok_or_else(|| format!("{name}: expected an object with \"command\" or \"url\""))?;
-    let text = |k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    let map = |k: &str| -> std::collections::HashMap<String, String> {
-        o.get(k).and_then(|x| x.as_object()).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect()).unwrap_or_default()
-    };
-    let args: Vec<String> = match o.get("args") {
-        None => vec![],
-        Some(serde_json::Value::Array(a)) => a.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect(),
-        Some(_) => return Err(format!("{name}: \"args\" must be a list of strings")),
-    };
-    let (command, url) = (text("command"), text("url").to_string());
-    if command.is_empty() && url.is_empty() {
-        return Err(format!("{name}: give \"command\" (a program) or \"url\" (an HTTP endpoint)"));
-    }
-    let kind = text("type").to_ascii_lowercase();
-    if kind == "sse" {
-        notes.push(format!("{name} is an SSE server; TellusHive speaks MCP's streamable HTTP, so it connects only if the server answers that too"));
-    }
-    let disabled = o.get("disabled").and_then(|x| x.as_bool()).unwrap_or(false);
-    let timeout_s = o.get("timeout").and_then(|x| x.as_u64()).map(|t| if t > 10_000 { t / 1000 } else { t }).unwrap_or(600);
-    Ok(ServerConfig {
-        name: name.trim().to_string(),
-        description: text("description"),
-        command: if url.is_empty() || kind == "stdio" { command } else { String::new() },
-        args,
-        env: map("env"),
-        cwd: text("cwd"),
-        url,
-        headers: map("headers"),
-        enabled: !disabled,
-        timeout_s: timeout_s.max(5),
-    })
-}
+use th_harness::mcp_scan::server_from_json;
 
 /// The servers in a pasted JSON: `{"mcpServers": {name: server}}` (Claude Desktop, Claude
 /// Code, Cursor), `{"servers": {...}}` (VS Code), a bare `{name: server}` map, or one server

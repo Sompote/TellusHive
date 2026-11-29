@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{data_dir, read_json, write_json, AgentSpec, Settings, TeamSpec};
 use crate::project::{Project, ProjectInfo};
+#[cfg(test)]
+use crate::project::{MemberKind, ProjectMember};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -407,23 +409,7 @@ impl Bot {
                 continue;
             }
             let team = teams.iter().find(|t| t.name == name).cloned().unwrap_or_else(|| TeamSpec::load(&name));
-            let pre = format!("team-{}", crate::project::slug(&team.name).to_lowercase());
-            let id = |a: &str| format!("{pre}-{a}");
-            for a in &team.agents {
-                let mut a = a.clone();
-                if a.id == team.coordinator {
-                    a.name = format!("{} lead", team.name);
-                    a.role = format!("Team lead of '{}'. {}", team.name, a.role);
-                } else {
-                    a.name = format!("{} ({})", a.name, team.name);
-                }
-                a.id = id(&a.id);
-                agents.push(a);
-            }
-            links.push((me.to_string(), id(&team.coordinator)));
-            for (f, t) in team.effective_links() {
-                links.push((id(&f), id(&t)));
-            }
+            join_team(&team, me, "", agents, links);
         }
         let bot_ids: Vec<String> = if self.call_any { all.iter().map(|b| b.id.clone()).collect() } else { self.calls.clone() };
         for bid in &bot_ids {
@@ -477,6 +463,87 @@ impl Bot {
     }
 }
 
+/// Adds a team to a run: its agents with ids prefixed by the team (two teams' coordinators
+/// do not clash), its own links, and a link from `me` to its lead. A non-empty `assignment`
+/// tells the lead what the team does in this project.
+fn join_team(team: &TeamSpec, me: &str, assignment: &str, agents: &mut Vec<AgentSpec>, links: &mut Vec<(String, String)>) {
+    let pre = format!("team-{}", crate::project::slug(&team.name).to_lowercase());
+    let id = |a: &str| format!("{pre}-{a}");
+    for a in &team.agents {
+        let mut a = a.clone();
+        if a.id == team.coordinator {
+            a.name = format!("{} lead", team.name);
+            a.role = if assignment.trim().is_empty() { format!("Team lead of '{}'. {}", team.name, a.role) } else { format!("Team lead of '{}'. Assignment: {} ({})", team.name, assignment.trim(), a.role) };
+            if !assignment.trim().is_empty() {
+                a.instructions = format!("{}\n\nYour team's assignment in this project (from the project manager): {}", a.instructions, assignment.trim());
+            }
+        } else {
+            a.name = format!("{} ({})", a.name, team.name);
+        }
+        a.id = id(&a.id);
+        agents.push(a);
+    }
+    links.push((me.to_string(), id(&team.coordinator)));
+    for (f, t) in team.effective_links() {
+        links.push((id(&f), id(&t)));
+    }
+}
+
+/// The run of a project in project mode: the project's manager bot leads, and hands work only
+/// to the teams and bots on the project diagram, each told its assignment (job description).
+/// Members do not bring the bots and teams they call elsewhere: the diagram is the whole
+/// organisation of the project. None when no manager is chosen or the bot is gone.
+pub fn project_team_spec(info: &ProjectInfo, all: &[Bot], teams: &[TeamSpec]) -> Option<TeamSpec> {
+    use crate::project::MemberKind;
+    let pm = all.iter().find(|b| b.id == info.manager)?;
+    let mut lead = pm.agent_spec("bot");
+    let mut agents = vec![];
+    let mut links: Vec<(String, String)> = vec![];
+    let mut roster: Vec<String> = vec![];
+    for m in &info.members {
+        let job = m.assignment.trim();
+        match m.kind {
+            MemberKind::Bot => {
+                let Some(b) = all.iter().find(|b| b.id == m.id && b.id != pm.id) else { continue };
+                let id = format!("bot-{}", b.id);
+                if agents.iter().any(|a: &AgentSpec| a.id == id) {
+                    continue;
+                }
+                let mut a = b.agent_spec(&id);
+                if !job.is_empty() {
+                    a.role = format!("Assignment: {job} ({})", a.role);
+                    a.instructions = format!("{}\n\nYour assignment (job description) in this project, from the project manager: {job}", a.instructions);
+                }
+                roster.push(format!("- {} (bot): {}", b.display_name(), if job.is_empty() { "no assignment written; use its role" } else { job }));
+                agents.push(a);
+                links.push(("bot".into(), id));
+            }
+            MemberKind::Team => {
+                let team = teams.iter().find(|t| t.name == m.id).cloned().or_else(|| TeamSpec::exists(&m.id).then(|| TeamSpec::load(&m.id)));
+                let Some(team) = team else { continue };
+                if agents.iter().any(|a| a.id.starts_with(&format!("team-{}-", crate::project::slug(&team.name).to_lowercase()))) {
+                    continue;
+                }
+                roster.push(format!("- {} lead (team '{}'): {}", team.name, team.name, if job.is_empty() { "no assignment written; use the team's role" } else { job }));
+                join_team(&team, "bot", job, &mut agents, &mut links);
+            }
+        }
+    }
+    let name = if info.name.trim().is_empty() { "this project".to_string() } else { format!("the project '{}'", info.name.trim()) };
+    lead.role = format!("Project manager of {name}");
+    lead.instructions = if roster.is_empty() {
+        format!("{}\n\nYou are the project manager of {name}. No team or bot is assigned to the project yet, so do the work yourself and tell the engineer which members the project needs.", lead.instructions)
+    } else {
+        format!("{}\n\nYou are the project manager of {name}. Hand each piece of work to the member whose assignment covers it, with all the data it needs, check what comes back, and report to the engineer. The project's members and their assignments:\n{}", lead.instructions, roster.join("\n"))
+    };
+    lead.pos = info.manager_pos;
+    agents.insert(0, lead);
+    for a in agents.iter_mut() {
+        a.can_delegate = links.iter().any(|(f, _)| *f == a.id);
+    }
+    Some(TeamSpec { name: format!("{} (project manager)", pm.display_name()), description: format!("Project mode of {name}"), coordinator: "bot".into(), agents, links, custom_links: true })
+}
+
 /// The host of an API URL, for labels ("api.openai.com").
 pub fn api_host(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("").to_string()
@@ -505,6 +572,39 @@ mod tests {
         assert_eq!(ids.len(), t.agents.len());
         assert_eq!(t.agents.len(), 1 + office.agents.len() + other.agents.len() + 1);
         assert!(t.agent("bot").unwrap().can_delegate);
+    }
+
+    #[test]
+    fn a_project_runs_its_diagram_with_assignments() {
+        let mut pm = Bot::new("Manager");
+        pm.id = "pm".into();
+        pm.call_any = true; // calls everyone elsewhere, but the project limits it to the diagram
+        let mut geo = Bot::new("Geo");
+        geo.id = "geo".into();
+        let mut other = Bot::new("Other");
+        other.id = "other".into();
+        let office = crate::config::default_team();
+        let info = ProjectInfo {
+            name: "Pier".into(),
+            manager: "pm".into(),
+            members: vec![
+                ProjectMember { kind: MemberKind::Bot, id: "geo".into(), assignment: "Pile capacity to EC7".into(), pos: [0.0, 0.0] },
+                ProjectMember { kind: MemberKind::Team, id: office.name.clone(), assignment: "Pile cap design and report".into(), pos: [0.0, 0.0] },
+            ],
+            ..Default::default()
+        };
+        let t = project_team_spec(&info, &[pm.clone(), geo, other], &[office.clone()]).expect("spec");
+        let first: Vec<String> = t.reachable("bot").iter().map(|x| x.name.clone()).collect();
+        assert_eq!(first, vec!["Geo".to_string(), "Design office lead".to_string()]);
+        assert!(!t.agents.iter().any(|a| a.name == "Other"), "a bot off the diagram is not called");
+        let geo_a = t.agent("bot-geo").unwrap();
+        assert!(geo_a.instructions.contains("Pile capacity to EC7") && geo_a.role.contains("Pile capacity"));
+        let lead = t.agents.iter().find(|a| a.name == "Design office lead").unwrap();
+        assert!(lead.instructions.contains("Pile cap design and report"));
+        assert!(t.agent("bot").unwrap().instructions.contains("- Geo (bot): Pile capacity to EC7"));
+        assert_eq!(t.agents.len(), 2 + office.agents.len());
+        // no manager: no run
+        assert!(project_team_spec(&ProjectInfo::default(), &[pm], &[]).is_none());
     }
 
     #[test]

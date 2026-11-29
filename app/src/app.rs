@@ -54,7 +54,12 @@ pub fn default_project(settings: &Settings) -> Result<Project, String> {
 pub enum Ws {
     Home,
     Bots,
+    /// Project mode: the project's manager and its diagram.
     Project,
+    /// The project folder as a tree, with the viewer.
+    Files,
+    /// The project's name, notes, folder and template.
+    Details,
     Standards,
     Team,
     Plugins,
@@ -64,13 +69,13 @@ pub enum Ws {
 }
 
 impl Ws {
-    /// The layers, top to bottom: who you talk to, who does the work, what it works on.
-    const LAYERS: [(Ws, Icon, &'static str); 3] = [(Ws::Bots, Icon::Chat, "Bots"), (Ws::Team, Icon::Users, "Team"), (Ws::Project, Icon::Folder, "Project")];
     fn title(self) -> &'static str {
         match self {
             Ws::Home => "Home",
             Ws::Bots => "Bots",
             Ws::Project => "Project",
+            Ws::Files => "Files",
+            Ws::Details => "Details",
             Ws::Standards => "Standards",
             Ws::Team => "Team",
             Ws::Plugins => "Plugins",
@@ -84,7 +89,7 @@ impl Ws {
     fn layer(self) -> Ws {
         match self {
             Ws::Standards => Ws::Project,
-            Ws::Plugins | Ws::Output => Ws::Project,
+            Ws::Plugins | Ws::Output | Ws::Files | Ws::Details => Ws::Project,
             Ws::Design => Ws::Bots,
             w => w,
         }
@@ -92,13 +97,15 @@ impl Ws {
     /// The tabs inside a layer's panel.
     fn tabs(self) -> &'static [(Ws, &'static str)] {
         match self.layer() {
-            Ws::Project => &[(Ws::Project, "Details"), (Ws::Standards, "Standards"), (Ws::Plugins, "Plugins"), (Ws::Output, "Output")],
+            Ws::Project => &[(Ws::Project, "Diagram"), (Ws::Files, "Files"), (Ws::Details, "Details"), (Ws::Standards, "Standards"), (Ws::Plugins, "Plugins")],
             _ => &[],
         }
     }
     fn about(self) -> &'static str {
         match self {
-            Ws::Project => "What the bots and teams work on: the project folder, its notes, the standards it follows, the programs it uses and what they produced.",
+            Ws::Project => "The project's manager and the teams and bots it hands work to, each with its assignment.",
+            Ws::Files => "Every file in the project's folder. Pick one to see it.",
+            Ws::Details => "The project folder, its name and notes, and saving it as a template.",
             Ws::Output => "The calculations, drawings and reports in this project's folder.",
             Ws::Standards => "The standards this project follows. The agents search only these and cite their clauses.",
             Ws::Team => "A team a bot can call: its coordinator leads it, like another bot, and the agents do the work.",
@@ -108,7 +115,9 @@ impl Ws {
     }
     fn help(self) -> &'static str {
         match self {
-            Ws::Project => "Each project is a folder with its attachments, calculations, drawings and reports. The description and notes are added to every agent's instructions: put the client, the site, the units and any office rule here.",
+            Ws::Project => "A project is managed by one of your bots. Link the teams and bots that work on it to the manager and write each one's assignment (job description): the manager hands each member only the work its assignment covers. Talk to the manager in the chat on the right. Projects are folders in your projects folder: new, open, save and delete them in the panel.",
+            Ws::Files => "The tree shows the project folder: attachments, calculations, drawings, reports and anything the agents wrote. Click a file to see it (pictures, PDF, Markdown, CSV tables, calculation sheets, drawings, 3D models, text); double-click to open it in its own program.",
+            Ws::Details => "Each project is a folder with its attachments, calculations, drawings and reports. The description and notes are added to every agent's instructions: put the client, the site, the units and any office rule here.",
             Ws::Standards => "Switch on the standards this project follows. The library itself, where standards are imported and office rules added, is one pool for every project under Settings › Standards library. Agents search only the chosen standards and cite clause numbers from what they find.",
             Ws::Team => "The coordinator talks with you and delegates to the others along the arrows. Each agent has its own instructions, model, built-in tools, skills (folders with SKILL.md) and plugins. Changes are saved automatically.",
             Ws::Plugins => "Switch on the plugins this project's agents may use. A plugin is an MCP server, a program started with arguments (stdio) or an HTTP endpoint, and the list itself is kept for every project under Settings › Plugins & MCP, where plugins are added, connected and tested. Equip agents with plugins in the Team layer, and a bot's own plugins in its profile.",
@@ -116,6 +125,8 @@ impl Ws {
         }
     }
 }
+
+mod project_mode;
 
 pub struct App {
     engine: Arc<Engine>,
@@ -154,6 +165,12 @@ pub struct App {
     tpl_desc: String,
     tpl_prompt: String,
     cad_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// The provider scan in flight: started on launch for a new user or a default model that
+    /// cannot run (`auto`), or by a Scan button.
+    scan_rx: Option<(std::sync::mpsc::Receiver<th_harness::scan::Report>, bool)>,
+    /// Project mode: the diagram's view state and the manager's run of the open project.
+    pview: project_mode::ProjectView,
+    pm: Option<project_mode::PmRun>,
     /// The analysis programs' windows this app opened on the project's models, and when.
     windows: std::collections::HashMap<String, (std::process::Child, std::time::SystemTime)>,
     /// The programs whose model changed during the running task.
@@ -162,10 +179,11 @@ pub struct App {
     shot: Option<(PathBuf, usize, u32)>,
 }
 
-const SHOT_ORDER: [Ws; 9] = [Ws::Home, Ws::Bots, Ws::Project, Ws::Standards, Ws::Team, Ws::Plugins, Ws::Design, Ws::Output, Ws::Settings];
+const SHOT_ORDER: [Ws; 10] = [Ws::Home, Ws::Bots, Ws::Project, Ws::Files, Ws::Standards, Ws::Team, Ws::Plugins, Ws::Design, Ws::Details, Ws::Settings];
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Result<App, String> {
+        let settings_existed = Settings::path().is_file();
         let settings = Settings::load();
         let library = Arc::new(th_kb::Library::open(&th_kb::Library::default_root())?);
         // standards indexed before legacy Thai and Symbol characters were mapped are cleaned once
@@ -226,6 +244,9 @@ impl App {
             tpl_desc: String::new(),
             tpl_prompt: String::new(),
             cad_rx: None,
+            scan_rx: None,
+            pview: project_mode::ProjectView::default(),
+            pm: None,
             windows: Default::default(),
             run_models: vec![],
             shot,
@@ -233,12 +254,16 @@ impl App {
         // a screenshot run must not take the port of the window the engineer has open
         if app.shot.is_none() {
             app.start_bridge(&cc.egui_ctx);
+            // keys exported in the shell profile (or set in Windows after Explorer started),
+            // then the providers on this computer for a new user or a dead default model
+            let auto = th_harness::scan::needs_auto_connect(&app.settings, settings_existed);
+            app.start_scan(&cc.egui_ctx, auto, true);
         }
         Ok(app)
     }
 
     fn switch_project(&mut self, p: Project) {
-        if self.chat.busy() {
+        if self.chat.busy() || self.pm_busy() {
             self.status = "Stop the running task before switching projects.".into();
             return;
         }
@@ -344,6 +369,46 @@ impl App {
         if due(&self.project_dirty) {
             let _ = self.project.save();
             self.project_dirty = None;
+        }
+    }
+
+    /// Scans this computer in the background. `auto`: connect what is found and say so in the
+    /// status bar; with `env_only` and not `auto`, only the login environment is read.
+    fn start_scan(&mut self, ctx: &egui::Context, auto: bool, env_only: bool) {
+        if self.scan_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let settings = self.settings.clone();
+        let ctx = ctx.clone();
+        let scan = auto || !env_only;
+        std::thread::spawn(move || {
+            let env = th_harness::scan::load_login_env();
+            eprintln!("tellushive: login environment: {env}");
+            let r = if scan { th_harness::scan::scan(&settings) } else { th_harness::scan::Report::default() };
+            let _ = tx.send(r);
+            ctx.request_repaint();
+        });
+        self.scan_rx = Some((rx, scan));
+        self.set_view.scanning = scan;
+    }
+
+    fn take_scan(&mut self) {
+        let Some((rx, scanned)) = &self.scan_rx else { return };
+        let scanned = *scanned;
+        let Ok(mut r) = rx.try_recv() else { return };
+        self.scan_rx = None;
+        self.set_view.scanning = false;
+        if !scanned {
+            return;
+        }
+        let before = self.settings.clone();
+        th_harness::scan::apply(&mut self.settings, &mut r);
+        self.status = if r.applied.is_empty() { r.summary() } else { format!("{}. Connected: {}", r.summary(), r.applied.join("; ")) };
+        self.set_view.last_scan = Some(r);
+        if self.settings != before {
+            self.set_view.forget_args();
+            self.apply_settings();
         }
     }
 
@@ -485,7 +550,7 @@ impl App {
                     if !q.command(cmd, rest, ctx) {
                         match cmd {
                             "ws" => {
-                                let w = [Ws::Home, Ws::Bots, Ws::Team, Ws::Project, Ws::Standards, Ws::Plugins, Ws::Output, Ws::Design, Ws::Settings].into_iter().find(|w| format!("{w:?}").eq_ignore_ascii_case(rest.trim()));
+                                let w = [Ws::Home, Ws::Bots, Ws::Team, Ws::Project, Ws::Files, Ws::Details, Ws::Standards, Ws::Plugins, Ws::Output, Ws::Design, Ws::Settings].into_iter().find(|w| format!("{w:?}").eq_ignore_ascii_case(rest.trim()));
                                 match w {
                                     Some(w) => self.ws = w,
                                     None => q.log(&format!("  ! no workspace {rest}")),
@@ -592,33 +657,49 @@ impl App {
                 ui.painter().add(egui::Shape::line(vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.0), c + egui::vec2(4.0, -2.0)], egui::Stroke::new(1.5_f32, t.text_dim)));
                 ui.add_space(20.0);
 
-                // the layers, centred: Bots › Team › Project, then Output
+                // the two modes, centred: Bot mode (your bots and the teams they call) and
+                // Project mode (a project, its manager and its organisation)
                 let font = egui::FontId::proportional(13.0);
-                let labels: f32 = ["Bots", "Team", "Project"].iter().map(|l| ui.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), t.text).size().x)).sum();
-                let busy_w = if self.chat.busy() { 190.0 } else { 0.0 };
-                let strip_w = labels + 3.0 * 50.0 + 2.0 * 22.0 + 24.0 + busy_w;
+                let layer = self.ws.layer();
+                let bot_mode = layer != Ws::Project;
+                let words: Vec<&str> = if bot_mode { vec!["Bot mode", "Project mode", "Bots", "Teams"] } else { vec!["Bot mode", "Project mode"] };
+                let labels: f32 = words.iter().map(|l| ui.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), t.text).size().x)).sum();
+                let busy = self.chat.busy() || self.pm_busy();
+                let busy_w = if busy { 190.0 } else { 0.0 };
+                let strip_w = labels + words.len() as f32 * 50.0 + 40.0 + busy_w;
                 let right_w = 200.0;
                 ui.add_space(((ui.available_width() - right_w - strip_w) / 2.0).max(8.0));
-                let layer = self.ws.layer();
                 chrome::segmented_frame(ctx).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for (k, (ws, icon, label)) in Ws::LAYERS.into_iter().enumerate() {
-                        if k > 0 {
-                            ui.label(RichText::new("›").size(15.0).color(t.text_faint));
-                        }
-                        let attention = ws == Ws::Project && self.project.info.standards.is_empty();
-                        let state = if layer == ws { chrome::StepState::Current } else if attention { chrome::StepState::Attention } else { chrome::StepState::Todo };
-                        let tip = match ws {
-                            Ws::Bots => {
-                                let n = self.bots.busy_count() + usize::from(self.chat.busy());
-                                if n > 0 { format!("Your project managers: {n} working now") } else { "Your project managers: the design office and your own bots".to_string() }
+                    let n = self.bots.busy_count() + usize::from(self.chat.busy());
+                    let tip = if n > 0 { format!("Talk to your bots ({n} working now) and design the teams they call") } else { "Talk to your bots and design the teams they call".to_string() };
+                    if chrome::step_button(ui, None, Some(Icon::Chat), "Bot mode", if bot_mode { chrome::StepState::Current } else { chrome::StepState::Todo }).on_hover_text(tip).clicked() && !bot_mode {
+                        self.ws = Ws::Bots;
+                    }
+                    let no_pm = self.project.info.manager.is_empty();
+                    let state = if !bot_mode { chrome::StepState::Current } else if no_pm { chrome::StepState::Attention } else { chrome::StepState::Todo };
+                    let tip = if no_pm { format!("{}: choose its project manager and who works on it", self.project.info.name) } else { format!("{}: its manager, team and files", self.project.info.name) };
+                    if chrome::step_button(ui, None, Some(Icon::Folder), "Project mode", state).on_hover_text(tip).clicked() && bot_mode {
+                        self.ws = Ws::Project;
+                    }
+                    if bot_mode {
+                        chrome::strip_divider(ui);
+                        for (ws, icon, label, tip) in [(Ws::Bots, Icon::Chat, "Bots", "Your bots: talk to one, or set it up".to_string()), (Ws::Team, Icon::Users, "Teams", format!("Teams the bots call: {} ({} agents)", self.team.name, self.team.agents.len()))] {
+                            let state = if layer == ws { chrome::StepState::Current } else { chrome::StepState::Todo };
+                            if chrome::step_button(ui, None, Some(icon), label, state).on_hover_text(tip).clicked() && layer != ws {
+                                self.ws = ws;
                             }
-                            Ws::Team => format!("Teams the bots call: {} ({} agents)", self.team.name, self.team.agents.len()),
-                            _ if attention => format!("What they work on: {} (no standard chosen yet)", self.project.info.name),
-                            _ => format!("What they work on: {}", self.project.info.name),
-                        };
-                        if chrome::step_button(ui, None, Some(icon), label, state).on_hover_text(tip).clicked() && layer != ws {
-                            self.ws = ws;
+                        }
+                    }
+                    if !self.chat.busy() && self.pm_busy() {
+                        chrome::strip_divider(ui);
+                        ui.add_space(6.0);
+                        ui.spinner();
+                        if let Some(r) = &self.pm {
+                            ui.label(RichText::new(r.chat.current_agent()).font(medium_font(13.0)));
+                            if ui.add(egui::Button::new(RichText::new("Stop").color(t.error)).frame(false)).clicked() {
+                                r.chat.stop();
+                            }
                         }
                     }
                     if self.chat.busy() {
@@ -647,7 +728,14 @@ impl App {
                     if icons::button(ui, Icon::Settings, "Settings", self.ws == Ws::Settings).clicked() {
                         self.ws = if self.ws == Ws::Settings { Ws::Design } else { Ws::Settings };
                     }
-                    if self.ws.layer() != Ws::Bots {
+                    if self.ws.layer() == Ws::Project {
+                        if self.pm.is_some() {
+                            let label = if self.chat_open { "Hide manager" } else { "Project manager" };
+                            if chrome::assistant_button(ui, label).on_hover_text("Talk to the project's manager").clicked() {
+                                self.chat_open = !self.chat_open;
+                            }
+                        }
+                    } else if self.ws.layer() != Ws::Bots {
                         let label = if self.chat_open { "Close assistant" } else { "Assistant" };
                         if chrome::assistant_button(ui, label).on_hover_text("The design office's coordinator, beside any step").clicked() {
                             self.chat_open = !self.chat_open;
@@ -864,7 +952,7 @@ impl App {
                 (Ws::Team, Icon::Users, "Team".into(), format!("{}: {}", self.team.name, self.team.agents.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "))),
                 (Ws::Plugins, Icon::Plug, "Project · Plugins".into(), format!("{ready} available: {}", self.settings.plugins.iter().filter(|p| p.enabled).map(|p| p.name.clone()).collect::<Vec<_>>().join(", "))),
                 (Ws::Standards, Icon::Library, "Project · Standards".into(), if chosen.is_empty() { "None chosen yet".into() } else { chosen.join(", ") }),
-                (Ws::Output, Icon::FileText, "Output".into(), format!("{} calculations · {} drawings · {} reports", counts(ArtifactKind::Calculation), counts(ArtifactKind::Drawing), counts(ArtifactKind::Report))),
+                (Ws::Files, Icon::FileText, "Files".into(), format!("{} calculations · {} drawings · {} reports", counts(ArtifactKind::Calculation), counts(ArtifactKind::Drawing), counts(ArtifactKind::Report))),
             ];
             let w = 300.0;
             let avail = ui.available_width();
@@ -1140,19 +1228,6 @@ impl App {
         });
     }
 
-    fn output_ws(&mut self, ctx: &egui::Context) {
-        self.step_panel(ctx, |app, ui| app.deliverables(ui));
-        egui::CentralPanel::default().frame(Self::canvas_frame(ctx).inner_margin(16)).show(ctx, |ui| {
-            Self::dots(ui);
-            if self.viewer.path.is_none() {
-                if let Some(first) = self.artifacts.iter().find(|a| a.kind == ArtifactKind::Drawing || a.kind == ArtifactKind::Calculation).and_then(|a| a.files.iter().find(|f| f.extension().is_some_and(|e| e == "svg" || e == "json")).cloned()) {
-                    self.viewer.show(first);
-                }
-            }
-            self.viewer.ui(ui);
-        });
-    }
-
     fn settings_ws(&mut self, ctx: &egui::Context) {
         let t = Tokens::get(ctx);
         let edge = egui::Stroke::new(1.0_f32, t.separator);
@@ -1192,6 +1267,9 @@ impl App {
         }
         if self.set_view.take_skills_changed() {
             self.engine.rescan_skills();
+        }
+        if std::mem::take(&mut self.set_view.scan_requested) {
+            self.start_scan(ctx, false, false);
         }
     }
 
@@ -1524,7 +1602,15 @@ impl App {
         if first {
             let ws = SHOT_ORDER[k];
             self.ws = ws;
-            self.chat_open = ws == Ws::Team;
+            self.chat_open = ws == Ws::Team || ws == Ws::Project;
+            if ws == Ws::Files {
+                // TELLUSHIVE_SHOT_FILE picks the file shown; else the first report
+                let pick = std::env::var("TELLUSHIVE_SHOT_FILE").ok().map(|f| self.project.dir.join(f)).filter(|f| f.is_file());
+                let first = std::fs::read_dir(self.project.dir.join("reports")).into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pdf"));
+                if let Some(f) = pick.or(first) {
+                    self.viewer.show(f);
+                }
+            }
             if ws == Ws::Standards {
                 self.std_view.refresh();
             }
@@ -1655,6 +1741,13 @@ impl eframe::App for App {
         }
         self.bots.poll_all();
         self.take_bridge(ctx);
+        self.take_scan();
+        self.sync_pm();
+        self.poll_pm(ctx);
+        self.poll_trash();
+        if self.pview_busy() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
         if let Some(dir) = self.bots.project_edited.take() {
             // a bot set up the open project with its standards and plugins
             if dir == self.project.dir {
@@ -1733,7 +1826,10 @@ impl eframe::App for App {
             self.top_bar(ctx);
             self.status_bar(ctx);
             // the assistant docked on the right of any step
-            if self.chat_open && self.ws.layer() != Ws::Bots {
+            if self.chat_open && self.ws.layer() == Ws::Project && matches!(self.ws, Ws::Standards | Ws::Plugins | Ws::Details) && self.pm.is_some() {
+                self.pm_dock(ctx);
+            }
+            if self.chat_open && self.ws.layer() != Ws::Bots && self.ws.layer() != Ws::Project {
                 let t = Tokens::get(ctx);
                 let max_w = (ctx.screen_rect().width() * 0.42).max(320.0);
                 egui::SidePanel::right("assistant").resizable(true).default_width(420.0).min_width(300.0).max_width(max_w).frame(chrome::dock_frame(ctx)).show(ctx, |ui| {
@@ -1756,7 +1852,9 @@ impl eframe::App for App {
                 });
             }
             match self.ws {
-                Ws::Project => self.project_ws(ctx),
+                Ws::Project => self.project_mode_ws(ctx),
+                Ws::Files => self.files_ws(ctx),
+                Ws::Details => self.project_ws(ctx),
                 Ws::Standards => self.standards_ws(ctx),
                 Ws::Team => self.team_ws(ctx),
                 Ws::Plugins => self.plugins_ws(ctx),
@@ -1782,7 +1880,7 @@ impl eframe::App for App {
                         self.design_ws(ctx);
                     }
                 }
-                Ws::Output => self.output_ws(ctx),
+                Ws::Output => self.files_ws(ctx),
                 Ws::Settings => self.settings_ws(ctx),
                 Ws::Home => {}
             }

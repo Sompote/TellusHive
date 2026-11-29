@@ -28,19 +28,43 @@ number, and the engineer checks the result. Click the picture to play it on the 
 
 ## Download
 
-Version 0.2.2 (developer preview), from the [release page](https://github.com/Sompote/TellusHive/releases/tag/v0.2.2):
+Version 0.3.0 (developer preview), from the [release page](https://github.com/Sompote/TellusHive/releases/tag/v0.3.0):
 
 | System | Download | What it is |
 |---|---|---|
-| Windows 10 or 11, 64-bit | [TellusHive-0.2.2-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.2.2/TellusHive-0.2.2-windows-x64.zip) | `tellushive.exe`, no installer needed |
-| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.2.2-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.2.2/TellusHive-0.2.2-macos-universal.zip) | `TellusHive.app`, one universal program |
+| Windows 10 or 11, 64-bit | [TellusHive-0.3.0-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.0/TellusHive-0.3.0-windows-x64.zip) | `tellushive.exe`, no installer needed |
+| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.0-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.0/TellusHive-0.3.0-macos-universal.zip) | `TellusHive.app`, one universal program |
 
 The programs are not signed by Apple or Microsoft, so the first start needs one extra step. On
 macOS, unzip the file, move `TellusHive.app` to Applications, then right-click it and choose
 **Open** (or run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once). On Windows,
 unzip the folder and start `tellushive.exe`; if SmartScreen warns, choose **More info → Run
-anyway**. From 0.2.1 the Windows build is made and tested on Windows, and it needs no Visual C++
-runtime.
+anyway**. The 0.3.0 Windows build is cross-compiled on macOS and has not yet been tested on a
+Windows machine; if it misbehaves, [0.2.2](https://github.com/Sompote/TellusHive/releases/tag/v0.2.2)
+is the last Windows build made and tested on Windows.
+
+### What is new in 0.3.0
+
+The window now has two modes. **Bot mode** is the bots and the teams they call, as before.
+**Project mode** starts by choosing the project's manager from your bots, then draws the project as
+a diagram: the manager linked to the teams and bots that work on it, each link carrying that
+member's assignment (job description). Talking to the project talks to the manager, who hands work
+only to the members on the diagram and tells each one its assignment with every task. Projects are
+listed from the projects folder and are created, opened, saved and deleted (to the Trash or the
+Recycle Bin, so they can be restored) from the same panel. The **Files** tab shows the whole project
+folder as a tree beside the viewer, which now renders PDF pages inside the window and shows CSV
+files as tables.
+
+TellusHive also connects itself. On the first start, or when the default model cannot run, it scans
+the computer, the way opencode and OpenBot do: API keys in the environment (also those the shell
+profile exports, or the Windows user variables) and keys saved by opencode, each checked against
+its provider before it is used, so a stale key is reported instead of connected; model servers
+running on the computer (Ollama, LM Studio, vLLM, llama.cpp, Jan); Claude Code, Codex and
+Antigravity, with their real sign-in status from `claude auth status` and `codex login status`, and
+a **Sign in** button that runs the program's own browser sign-in; and the MCP servers already set up
+in Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, VS Code, opencode and Codex, imported
+as plugins. The other programs' settings are only read. The same scan runs from the buttons in
+**Settings › Models**, **Coding agents** and **Plugins & MCP**, and from `tellushive scan [--apply]`.
 
 ### What is new in 0.2.2
 
@@ -243,7 +267,7 @@ Start with the [architecture documentation](docs/architecture.md), which maps ea
 pipeline and the session log.
 
 ```sh
-cargo test --workspace     # 157 tests, no API key needed
+cargo test --workspace     # 169 tests, no API key needed
 ```
 
 The harness tests replace the model provider with a scripted adapter, so they cover the step

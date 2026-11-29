@@ -27,7 +27,7 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, colour: Color32, path: Option<&Path
     resp
 }
 
-fn paint_avatar(ui: &egui::Ui, r: egui::Rect, name: &str, colour: Color32, path: Option<&Path>) {
+pub fn paint_avatar(ui: &egui::Ui, r: egui::Rect, name: &str, colour: Color32, path: Option<&Path>) {
     let size = r.width();
     if let Some(p) = path.filter(|p| p.is_file()) {
         egui::Image::new(format!("file://{}", p.display())).corner_radius(size / 2.0).paint_at(ui, r);
@@ -49,7 +49,7 @@ pub fn initials(name: &str) -> String {
     s.to_uppercase()
 }
 
-fn look(b: &Bot) -> BotLook {
+pub fn look(b: &Bot) -> BotLook {
     BotLook { name: b.display_name(), tagline: b.tagline.clone(), avatar: b.has_avatar().then(|| b.avatar_path()), color: hex_color(&b.color, Color32::from_rgb(123, 79, 214)) }
 }
 

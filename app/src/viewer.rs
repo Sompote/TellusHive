@@ -31,6 +31,9 @@ enum Content {
     Text(String),
     Image,
     Mesh(Result<Box<crate::view3d::MeshModel>, String>),
+    /// Opened on first show (it needs the egui context for its textures).
+    Pdf(Option<Box<crate::pdfview::PdfDoc>>),
+    Table(Vec<Vec<String>>),
     Other,
 }
 
@@ -60,14 +63,9 @@ impl Viewer {
             },
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" => Content::Image,
             "axmesh" => Content::Mesh(crate::view3d::load(p).map(Box::new)),
-            "pdf" => {
-                let md = sibling(p, "md");
-                match std::fs::read_to_string(&md) {
-                    Ok(s) => Content::Text(s),
-                    Err(_) => Content::Other,
-                }
-            }
-            "md" | "txt" | "csv" | "json" | "py" | "rs" | "dxf" | "log" | "tex" | "html" => {
+ "pdf" => Content::Pdf(None),
+            "csv" | "tsv" => Content::Table(crate::pdfview::parse_csv(&std::fs::read_to_string(p).unwrap_or_default(), ext(p) == "tsv")),
+            "md" | "txt" | "json" | "py" | "rs" | "dxf" | "log" | "tex" | "html" => {
                 let s = std::fs::read_to_string(p).unwrap_or_default();
                 Content::Text(s.chars().take(200_000).collect())
             }
@@ -94,7 +92,7 @@ impl Viewer {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let e = ext(&p);
-        let is_image = matches!(self.cache, Some((_, _, Content::Image)));
+        let is_image = matches!(self.cache, Some((_, _, Content::Image | Content::Pdf(_))));
         chrome::float_frame(ui.ctx()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let icon = match e.as_str() {
@@ -120,6 +118,9 @@ impl Viewer {
                     chrome::strip_divider(ui);
                     if e == "json" && sibling(&p, "md").exists() && ui.add(egui::Button::new("Markdown").frame(false)).clicked() {
                         chrome::open_path(&sibling(&p, "md"));
+                    }
+                    if e == "pdf" && sibling(&p, "md").exists() && ui.add(egui::Button::new("Markdown").frame(false)).on_hover_text("The report's source text").clicked() {
+                        self.show(sibling(&p, "md"));
                     }
                     if (e == "md" || e == "pdf") && sibling(&p, "pdf").exists() && ui.add(chrome::primary_button("Open PDF")).clicked() {
                         chrome::open_path(&sibling(&p, "pdf"));
@@ -158,8 +159,29 @@ impl Viewer {
             ui.label(RichText::new(&self.cad_status).size(11.5).color(t.text_dim));
         }
         ui.add_space(8.0);
+        // a PDF opens its renderer the first time it is shown
+        if let Some((_, _, Content::Pdf(doc))) = &mut self.cache {
+            let doc = doc.get_or_insert_with(|| Box::new(crate::pdfview::PdfDoc::open(&p, ui.ctx())));
+            doc.ui(ui, self.zoom);
+            return;
+        }
         let Some((_, _, content)) = &self.cache else { return };
         match content {
+            Content::Pdf(_) => {}
+            Content::Table(rows) => {
+                ui.label(RichText::new(format!("{} rows · {} columns", rows.len(), rows.iter().map(|r| r.len()).max().unwrap_or(0))).size(11.5).color(t.text_dim));
+                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Grid::new(("csv", &p)).striped(true).spacing(egui::vec2(14.0, 4.0)).show(ui, |ui| {
+                        for (i, row) in rows.iter().enumerate() {
+                            for c in row {
+                                let txt = RichText::new(c).size(12.0);
+                                ui.label(if i == 0 { txt.strong() } else { txt });
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
             Content::Sheet(s) => {
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     egui::Frame::NONE.fill(t.card).stroke(egui::Stroke::new(1.0_f32, t.separator)).corner_radius(10).inner_margin(16).show(ui, |ui| {

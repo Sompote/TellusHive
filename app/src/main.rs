@@ -7,6 +7,7 @@
 //! tellushive --mcp [--project DIR]         this program's tools as an MCP server (stdio)
 //! tellushive run --project DIR "message"   one coordinator turn in the terminal
 //! tellushive serve [--port 8796]           the bots for the iPhone app (HTTP, no window)
+//! tellushive scan [--apply]                find model providers and coding agents here
 //! ```
 
 mod app;
@@ -26,6 +27,8 @@ mod team;
 mod theme;
 mod view3d;
 mod viewer;
+mod files;
+mod pdfview;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,7 +40,7 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(windows)]
-    if matches!(args.get(1).map(String::as_str), Some("run" | "serve" | "plugins" | "--help" | "-h")) {
+    if matches!(args.get(1).map(String::as_str), Some("run" | "serve" | "plugins" | "scan" | "--help" | "-h")) {
         // SAFETY: plain Win32 call with a constant argument
         unsafe {
             windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
@@ -68,6 +71,9 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("serve") {
         std::process::exit(server::run(&args));
     }
+    if args.get(1).map(String::as_str) == Some("scan") {
+        std::process::exit(run_scan(&args));
+    }
     if args.get(1).map(String::as_str) == Some("plugins") {
         std::process::exit(dump_plugins(&args));
     }
@@ -87,6 +93,48 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
+}
+
+/// Lists the providers and coding agents found on this computer; `--apply` connects them
+/// (the window does the same on its first start). Keys are never printed.
+fn run_scan(args: &[String]) -> i32 {
+    use th_harness::scan::{Kind, State};
+    let env = th_harness::scan::load_login_env();
+    let mut s = th_harness::Settings::load();
+    let mut r = th_harness::scan::scan(&s);
+    println!("login environment: {env}\n");
+    for (kind, title) in [(Kind::Cloud, "Cloud providers"), (Kind::Local, "Model servers on this computer"), (Kind::Agent, "Coding agents")] {
+        println!("{title}");
+        for f in r.findings.iter().filter(|f| f.kind == kind) {
+            let what = match &f.state {
+                State::Ready if kind == Kind::Agent && f.signed_in => format!("signed in{}", if f.detail.is_empty() { String::new() } else { format!(": {}", f.detail) }),
+                State::Ready if kind == Kind::Agent => "installed, not signed in".into(),
+                State::Ready => format!("connected, {} models", f.models.len()),
+                State::Rejected(e) => format!("REJECTED: {e}"),
+                State::Missing => "-".into(),
+            };
+            println!("  {:<18} {:<40} {}", f.label, what, f.source);
+        }
+        println!();
+    }
+    println!("MCP servers in other programs");
+    for f in &r.mcp {
+        let kind = if f.server.is_http() { "HTTP" } else { "program" };
+        println!("  {:<18} {:<16} {:<8} {}", f.server.name, f.from, kind, if f.note.is_empty() { "ready".to_string() } else { f.note.clone() });
+    }
+    println!();
+    if args.iter().any(|a| a == "--apply") {
+        th_harness::scan::apply(&mut s, &mut r);
+        if let Err(e) = s.save() {
+            eprintln!("could not save the settings: {e}");
+            return 1;
+        }
+        println!("{}", if r.applied.is_empty() { "Nothing to change.".to_string() } else { format!("Connected:\n  {}", r.applied.join("\n  ")) });
+        println!("Default model: {} {}", s.default_provider, s.default_model);
+    } else {
+        println!("Run `tellushive scan --apply` to connect these (the window does it on its first start).");
+    }
+    0
 }
 
 /// Prints the harness plugin tree with each plugin's state (DeepSeek Harness `--dump-config`).

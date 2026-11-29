@@ -40,6 +40,13 @@ pub struct SettingsView {
     skill_msg: String,
     new_skill_open: bool,
     new_skill: (String, String, String),
+    /// Set by a Scan button; the app starts the scan and fills `last_scan`.
+    pub scan_requested: bool,
+    pub scanning: bool,
+    pub last_scan: Option<th_harness::scan::Report>,
+    /// A coding agent's sign-in running in the background (program name, result channel).
+    signing_in: Option<(String, Receiver<Result<String, String>>)>,
+    sign_in_msg: Option<String>,
 }
 
 /// The thinking levels a provider or an agent can choose.
@@ -62,6 +69,171 @@ fn group(ui: &mut egui::Ui, title: &str, context: &str, add: impl FnOnce(&mut eg
 }
 
 impl SettingsView {
+    /// Starts the program's browser sign-in; a scan follows when it ends.
+    fn start_sign_in(&mut self, ctx: &egui::Context, exe: &str, configured: String) {
+        let (tx, rx) = mpsc::channel();
+        let (name, ctx) = (exe.to_string(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(th_harness::scan::sign_in(&name, &configured));
+            ctx.request_repaint();
+        });
+        self.sign_in_msg = Some(format!("Signing in to {exe}: finish in the browser window that opened…"));
+        self.signing_in = Some((exe.to_string(), rx));
+    }
+
+    /// Checks the running sign-in; when it ends, asks for a new scan.
+    fn poll_sign_in(&mut self) {
+        let Some((name, rx)) = &self.signing_in else { return };
+        let Ok(r) = rx.try_recv() else { return };
+        self.sign_in_msg = Some(match r {
+            Ok(m) => format!("{name}: {m}"),
+            Err(e) => format!("{name}: sign-in failed: {e}"),
+        });
+        self.signing_in = None;
+        self.scan_requested = true;
+        self.scanning = true;
+    }
+
+    /// The argument fields are re-read from the settings (after a scan changed them).
+    pub fn forget_args(&mut self) {
+        self.claude_args = None;
+        self.codex_args = None;
+        self.agy_args = None;
+    }
+
+    /// The "Scan this computer" card: the button, and what the last scan found of these kinds.
+    fn scan_ui(&mut self, ui: &mut egui::Ui, s: &Settings, agents: bool) {
+        let configured = |n: &str| match n {
+            "codex" => s.codex.path.clone(),
+            "agy" => s.agy.path.clone(),
+            _ => s.claude_code.path.clone(),
+        };
+        use th_harness::scan::{Kind, State};
+        let about = if agents {
+            "Finds Claude Code, Codex and Antigravity (agy) on PATH, in npm, nvm, Homebrew, winget and the installers' folders, sets their program paths and switches them on, and notes whether you are signed in."
+        } else {
+            "Finds API keys in your environment (also what your shell profile exports, or the Windows user variables), keys saved by opencode, and model servers running on this computer (Ollama, LM Studio, vLLM, llama.cpp, Jan). Each key is checked against the provider before it is connected; a rejected key is listed, not used. Keys from the environment stay there: the provider reads the variable."
+        };
+        group(ui, "Find on this computer", "auto connect", |ui| {
+            let t = tokens(ui);
+            ui.horizontal(|ui| {
+                let label = if agents { "Scan for coding agents" } else { "Scan for providers" };
+                if ui.add_enabled(!self.scanning, chrome::primary_button(label)).on_hover_text(about).clicked() {
+                    self.scan_requested = true;
+                    self.scanning = true;
+                }
+                if self.scanning {
+                    ui.spinner();
+                    ui.label(RichText::new("checking keys, servers and programs…").size(12.0).color(t.text_dim));
+                }
+            });
+            chrome::hint(ui, about);
+            let Some(r) = &self.last_scan else { return };
+            let kinds: &[Kind] = if agents { &[Kind::Agent] } else { &[Kind::Cloud, Kind::Local] };
+            let mut rows: Vec<_> = r.findings.iter().filter(|f| kinds.contains(&f.kind) && (agents || f.state != State::Missing)).collect();
+            rows.sort_by_key(|f| match f.state {
+                State::Ready => 0,
+                State::Rejected(_) => 1,
+                State::Missing => 2,
+            });
+            ui.add_space(6.0);
+            if rows.is_empty() {
+                ui.label(RichText::new("Nothing found: no provider keys and no model servers running. Enter a key below, or start Ollama or LM Studio and scan again.").size(12.0).color(t.text_dim));
+            }
+            let mut sign_in_name: Option<String> = None;
+            for f in rows {
+                let (colour, what) = match &f.state {
+                    State::Ready if f.kind == Kind::Agent && f.signed_in => (t.ok, if f.detail.is_empty() { "signed in".to_string() } else { format!("signed in: {}", f.detail) }),
+                    State::Ready if f.kind == Kind::Agent => (t.warn, "installed, not signed in".to_string()),
+                    State::Ready if f.models.is_empty() => (t.ok, "connected".to_string()),
+                    State::Ready => (t.ok, format!("connected, {} models", f.models.len())),
+                    State::Rejected(e) => (t.error, e.clone()),
+                    State::Missing => (t.text_faint, "not found".to_string()),
+                };
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, colour);
+                    ui.add_sized([130.0, 18.0], egui::Label::new(RichText::new(&f.label).font(medium_font(12.5))).truncate());
+                    ui.label(RichText::new(what).size(12.0).color(if matches!(f.state, State::Rejected(_)) { t.error } else { t.text_dim }));
+                    if f.kind == Kind::Agent && f.state == State::Ready && !f.signed_in {
+                        let busy = self.signing_in.is_some();
+                        if ui.add_enabled(!busy, egui::Button::new("Sign in")).on_hover_text(match f.name.as_str() {
+                            "claude" => "Runs `claude auth login --claudeai`: your browser opens to sign in with your Claude account",
+                            "codex" => "Runs `codex login`: your browser opens to sign in with your ChatGPT account",
+                            _ => "Runs `agy login`: your browser opens to sign in with your Google account",
+                        }).clicked() {
+                            sign_in_name = Some(f.name.clone());
+                        }
+                    }
+                    if !f.source.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(&f.source).size(11.0).color(t.text_faint)).truncate());
+                    }
+                });
+            }
+            if let Some(n) = sign_in_name {
+                self.start_sign_in(ui.ctx(), &n, configured(&n));
+            }
+            if let Some(msg) = &self.sign_in_msg {
+                ui.label(RichText::new(msg).size(11.5).color(t.text_dim));
+            }
+            let Some(r) = &self.last_scan else { return };
+            let applied: Vec<&String> = r.applied.iter().filter(|a| {
+                let agent_line = ["Claude Code", "Codex", "Antigravity"].iter().any(|n| a.starts_with(n));
+                agent_line == agents && !a.starts_with("plugin: ")
+            }).collect();
+            if !applied.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("Changed: {}", applied.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("; "))).size(11.5).color(t.ok));
+            }
+        });
+    }
+
+    /// The scan card of Plugins & MCP: the button, and the MCP servers found in the other
+    /// agent programs' settings with what happened to each.
+    fn mcp_scan_ui(&mut self, ui: &mut egui::Ui, s: &Settings) {
+        let about = "Finds the engineering programs TellusHive knows (Tellus, Tellus3D, TellusLEM, Pondus, Aedifex, Granum, Motus, ContinuaX, CADCraft) and the MCP servers you already use in Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, VS Code, opencode and Codex, and adds the new ones here. A program server is switched on when its program is on this computer; an HTTP server is added switched off, because most want a browser sign-in. The other programs' settings are only read.";
+        group(ui, "Find on this computer", "auto connect", |ui| {
+            let t = tokens(ui);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.scanning, chrome::primary_button("Scan for plugins & MCP")).on_hover_text(about).clicked() {
+                    self.scan_requested = true;
+                    self.scanning = true;
+                }
+                if self.scanning {
+                    ui.spinner();
+                    ui.label(RichText::new("reading the other programs' MCP settings…").size(12.0).color(t.text_dim));
+                }
+            });
+            chrome::hint(ui, about);
+            let Some(r) = &self.last_scan else { return };
+            ui.add_space(6.0);
+            if r.mcp.is_empty() {
+                ui.label(RichText::new("No MCP servers set up in Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, VS Code, opencode or Codex.").size(12.0).color(t.text_dim));
+            }
+            for f in &r.mcp {
+                let in_list = s.plugins.iter().find(|p| p.name == f.server.name);
+                let (colour, what) = match in_list {
+                    Some(p) if p.enabled => (t.ok, "on".to_string()),
+                    Some(_) if !f.note.is_empty() => (t.warn, format!("off: {}", f.note)),
+                    Some(_) => (t.text_faint, "off".to_string()),
+                    None => (t.text_faint, "already here under another name".to_string()),
+                };
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, colour);
+                    ui.add_sized([130.0, 18.0], egui::Label::new(RichText::new(&f.server.name).font(medium_font(12.5))).truncate());
+                    ui.add_sized([110.0, 18.0], egui::Label::new(RichText::new(&f.from).size(11.5).color(t.text_faint)).truncate());
+                    ui.add(egui::Label::new(RichText::new(what).size(12.0).color(t.text_dim)).truncate());
+                });
+            }
+            let applied: Vec<&str> = r.applied.iter().filter_map(|a| a.strip_prefix("plugin: ")).collect();
+            if !applied.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("Changed: {}", applied.join("; "))).size(11.5).color(t.ok));
+            }
+        });
+    }
+
     pub fn nav(&mut self, ui: &mut egui::Ui) {
         let t = tokens(ui);
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -90,6 +262,7 @@ impl SettingsView {
     pub fn ui(&mut self, ui: &mut egui::Ui, s: &mut Settings, app_section: &mut dyn FnMut(usize, &mut egui::Ui, &mut Settings)) -> bool {
         let t = tokens(ui);
         let before = s.clone();
+        self.poll_sign_in();
         if let Some(rx) = &self.models_rx {
             if let Ok((name, r)) = rx.try_recv() {
                 self.models.insert(name, r);
@@ -108,6 +281,7 @@ impl SettingsView {
                     embed_ui(ui, s);
                 }
                 PLUGINS => {
+                    self.mcp_scan_ui(ui, s);
                     app_section(PLUGINS, ui, s);
                     bridge_ui(ui, s);
                 }
@@ -123,6 +297,7 @@ impl SettingsView {
     fn models_ui(&mut self, ui: &mut egui::Ui, s: &mut Settings) {
         let t = tokens(ui);
         let agy_path = s.agy.path.clone();
+        self.scan_ui(ui, s, false);
         group(ui, "Default model", "for agents that do not choose one", |ui| {
             ui.horizontal(|ui| {
                 chrome::row_label(ui, "Provider");
@@ -311,6 +486,7 @@ impl SettingsView {
     }
 
     fn external_ui(&mut self, ui: &mut egui::Ui, s: &mut Settings) {
+        self.scan_ui(ui, s, true);
         for which in 0..3 {
             let (program, title) = [("claude", "Claude Code"), ("codex", "Codex"), ("agy", "Antigravity (agy)")][which];
             let found = find_program(program, [&s.claude_code.path, &s.codex.path, &s.agy.path][which]);
