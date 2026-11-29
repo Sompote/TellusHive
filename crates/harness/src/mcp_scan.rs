@@ -3,9 +3,10 @@
 //!
 //! Read (never written): Claude Code (`~/.claude.json`, user scope), Claude Desktop
 //! (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`), Windsurf, Gemini CLI
-//! (`~/.gemini/settings.json`), VS Code (user `mcp.json`), opencode (`opencode.json[c]`, its
-//! own `mcp` format) and Codex (`~/.codex/config.toml`, `[mcp_servers.<name>]`), at their
-//! macOS and Windows locations.
+//! (`~/.gemini/settings.json`), Antigravity (`~/.gemini/config/mcp_config.json` for the agy
+//! CLI, `~/.gemini/antigravity/mcp_config.json` for the editor), VS Code (user `mcp.json`),
+//! opencode (`opencode.json[c]`, its own `mcp` format) and Codex (`~/.codex/config.toml`,
+//! `[mcp_servers.<name>]`), at their macOS and Windows locations.
 //!
 //! A program server is switched on only when its program is found; an HTTP server is added
 //! switched off, because most hosted servers want a browser sign-in (OAuth) that the other
@@ -189,6 +190,8 @@ fn sources() -> Vec<(&'static str, PathBuf, &'static str)> {
         ("Cursor", home.join(".cursor").join("mcp.json"), "json"),
         ("Windsurf", home.join(".codeium").join("windsurf").join("mcp_config.json"), "json"),
         ("Gemini CLI", home.join(".gemini").join("settings.json"), "json"),
+        ("Antigravity", home.join(".gemini").join("config").join("mcp_config.json"), "json"),
+        ("Antigravity", home.join(".gemini").join("antigravity").join("mcp_config.json"), "json"),
         ("VS Code", app.join("Code").join("User").join("mcp.json"), "json"),
         ("opencode", xdg.join("opencode").join("opencode.json"), "opencode"),
         ("opencode", xdg.join("opencode").join("opencode.jsonc"), "opencode"),
@@ -286,8 +289,28 @@ pub fn apply_mcp(list: &mut Vec<ServerConfig>, found: &[McpFinding]) -> Vec<Stri
             }
         }
     }
+    done.extend(apply_mcp_found(list, found));
+    done
+}
+
+/// Adds the imported servers that are new to the list, and gives a plugin whose program is
+/// missing the program another program found.
+fn apply_mcp_found(list: &mut Vec<ServerConfig>, found: &[McpFinding]) -> Vec<String> {
+    let mut done = vec![];
     for f in found {
-        if list.iter().any(|p| p.name == f.server.name || same_server(p, &f.server)) {
+        if let Some(p) = list.iter_mut().find(|p| p.name == f.server.name || same_server(p, &f.server)) {
+            // a plugin whose program is not where TellusHive looked, but another program
+            // knows where it is (CADCraft installed in a folder of its own)
+            let missing = !p.is_http() && !command_found(&p.command);
+            if missing && f.server.enabled && !f.server.is_http() {
+                p.command = f.server.command.clone();
+                p.args = f.server.args.clone();
+                if p.env.is_empty() {
+                    p.env = f.server.env.clone();
+                }
+                p.enabled = true;
+                done.push(format!("{}: program found at {} (from {})", p.name, p.command, f.from));
+            }
             continue;
         }
         done.push(format!("added {} from {}{}", f.server.name, f.from, if f.server.enabled { String::new() } else { " (switched off)".into() }));
@@ -334,6 +357,42 @@ mod tests {
         assert!(s.is_http());
         let me = ServerConfig { name: "x".into(), command: "/Applications/TellusHive.app/Contents/MacOS/tellushive".into(), ..Default::default() };
         assert!(is_ourselves(&me));
+    }
+
+    #[test]
+    fn an_import_supplies_the_program_a_plugin_is_missing() {
+        let dir = std::env::temp_dir().join(format!("th_mcp_import_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("cadcraft-cli.exe");
+        std::fs::write(&real, "").unwrap();
+        let real = real.display().to_string();
+        let gone = dir.join("not-installed").join("cadcraft.exe").display().to_string();
+        let found = |name: &str, cmd: &str| McpFinding { server: ServerConfig { name: name.into(), command: cmd.into(), args: vec!["mcp".into()], enabled: true, ..Default::default() }, from: "Antigravity".into(), note: String::new() };
+
+        // missing where TellusHive looked: the other program's path is taken and switched on
+        let mut list = vec![ServerConfig { name: "cadcraft".into(), command: gone.clone(), args: vec!["--mcp".into()], enabled: false, ..Default::default() }];
+        let done = apply_mcp_found(&mut list, &[found("cadcraft", &real)]);
+        assert_eq!((list[0].command.as_str(), list[0].args.clone(), list[0].enabled), (real.as_str(), vec!["mcp".to_string()], true));
+        assert!(done[0].contains("from Antigravity"), "{done:?}");
+
+        // a plugin whose program is there is left as the engineer set it
+        let mut list = vec![ServerConfig { name: "cadcraft".into(), command: real.clone(), args: vec!["--mcp".into()], enabled: false, ..Default::default() }];
+        assert!(apply_mcp_found(&mut list, &[found("cadcraft", &gone)]).is_empty());
+        assert_eq!((list[0].args.clone(), list[0].enabled), (vec!["--mcp".to_string()], false));
+
+        // an import whose program is missing too does not replace anything
+        let mut list = vec![ServerConfig { name: "cadcraft".into(), command: gone.clone(), enabled: false, ..Default::default() }];
+        let mut off = found("cadcraft", &gone);
+        off.server.enabled = false;
+        assert!(apply_mcp_found(&mut list, &[off]).is_empty());
+        assert_eq!(list[0].command, gone);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_is_a_source() {
+        let s = sources();
+        assert!(s.iter().any(|(from, p, _)| *from == "Antigravity" && p.ends_with(std::path::Path::new(".gemini").join("config").join("mcp_config.json"))));
     }
 
     #[test]

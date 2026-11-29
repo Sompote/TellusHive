@@ -110,6 +110,9 @@ pub struct RunOutput {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
+    /// The program's own tools that were refused (`mcp_only`), as "title (kind)": the agent
+    /// is told of them on its next step, since the program itself may end its turn silently.
+    pub refused: Vec<String>,
 }
 
 /// An MCP server the external agent is given (`design` for the tool runs, `tellushive` when
@@ -274,7 +277,7 @@ pub fn run_job(which: Which, cfg: &ExternalAgent, job: &Job, cancel: &AtomicBool
     let stdout = out_t.join().unwrap_or_default();
     let stderr = err_t.join().unwrap_or_default();
     let seconds = t0.elapsed().as_secs_f64();
-    let mut out = RunOutput { text: String::new(), ok: status.success(), seconds, input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+    let mut out = RunOutput { text: String::new(), ok: status.success(), seconds, input_tokens: 0, output_tokens: 0, cached_tokens: 0, refused: vec![] };
     match which {
         Which::ClaudeCode => match serde_json::from_str::<Value>(stdout.trim()) {
             Ok(v) => {
@@ -350,6 +353,7 @@ fn run_acp(prog: &Path, cfg: &ExternalAgent, job: &Job, cancel: &AtomicBool) -> 
     let mcp_name = job.mcp.as_ref().map(|m| m.name.clone()).unwrap_or_default();
     let mut next_id = 0u64;
     let mut text = String::new();
+    let mut refused: Vec<String> = vec![];
     fn send(stdin: &mut std::process::ChildStdin, v: Value) -> Result<(), String> {
         writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("agy acp closed: {e}"))
     }
@@ -393,6 +397,10 @@ fn run_acp(prog: &Path, cfg: &ExternalAgent, job: &Job, cancel: &AtomicBool) -> 
                     let title = p["toolCall"]["title"].as_str().unwrap_or("").to_ascii_lowercase();
                     let ours = !mcp_name.is_empty() && title.contains(&mcp_name.to_ascii_lowercase());
                     let allow = !job.mcp_only || ours || matches!(kind, "read" | "search" | "think" | "fetch");
+                    if !allow {
+                        let shown = p["toolCall"]["title"].as_str().unwrap_or("").trim();
+                        refused.push(format!("{} ({kind})", if shown.is_empty() { "a tool" } else { shown }));
+                    }
                     let opts = p["options"].as_array().cloned().unwrap_or_default();
                     let want = if allow { "allow" } else { "reject" };
                     let pick = opts.iter().find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with(want))).or(if allow { opts.first() } else { None });
@@ -438,7 +446,7 @@ fn run_acp(prog: &Path, cfg: &ExternalAgent, job: &Job, cancel: &AtomicBool) -> 
     let done = call(&mut stdin, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": job.prompt}]}), &mut text, &session)?;
     let u = |k: &str| done["usage"][k].as_u64().unwrap_or(0);
     let stop = done["stopReason"].as_str().unwrap_or("");
-    Ok(RunOutput { text: text.trim().to_string(), ok: matches!(stop, "end_turn" | "max_tokens" | ""), seconds: t0.elapsed().as_secs_f64(), input_tokens: u("inputTokens"), output_tokens: u("outputTokens"), cached_tokens: u("cachedReadTokens") })
+    Ok(RunOutput { text: text.trim().to_string(), ok: matches!(stop, "end_turn" | "max_tokens" | ""), seconds: t0.elapsed().as_secs_f64(), input_tokens: u("inputTokens"), output_tokens: u("outputTokens"), cached_tokens: u("cachedReadTokens"), refused })
 }
 
 fn tail(s: &str, n: usize) -> String {

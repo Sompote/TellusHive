@@ -684,6 +684,40 @@ mod tests {
     }
 
     #[test]
+    fn a_continued_cli_step_is_told_the_work_of_the_open_turn() {
+        let ev = |seq: u64, body: EventBody| th_hive::SessionEvent { seq, ts: 0, body };
+        let call = |id: &str, name: &str| EventBody::ToolCall { id: id.into(), name: name.into(), arguments: "{}".into() };
+        let result = |id: &str, text: &str| EventBody::ToolResult { id: id.into(), name: "x".into(), text: text.into(), is_error: false, meta: Value::Null };
+        let events = vec![
+            ev(1, EventBody::TurnStart { turn: 1 }),
+            ev(2, call("cli:mcp1", "old_turn_tool")),
+            ev(3, result("cli:mcp1", "old")),
+            ev(4, EventBody::TurnStart { turn: 2 }),
+            ev(5, call("cli:mcp1", "get_clause")),
+            ev(6, result("cli:mcp1", "cl. 2.8 Geotechnical Design Report")),
+            ev(7, call("own-call", "not_from_the_program")),
+            // the next run's tool server numbers its calls from 1 again
+            ev(8, call("cli:mcp1", "write_file")),
+        ];
+        let w = cli_work(&events);
+        assert!(w.contains("get_clause") && w.contains("cl. 2.8") && w.contains("write_file"));
+        assert!(!w.contains("old_turn_tool"), "only the open turn");
+        assert!(!w.contains("not_from_the_program"), "only the program's own calls");
+        assert!(w.find("get_clause") < w.find("write_file"), "in order");
+
+        let mut many = vec![ev(0, EventBody::TurnStart { turn: 1 })];
+        for i in 0..100 {
+            many.push(ev(2 * i + 1, call("cli:a", &format!("tool_{i}"))));
+            many.push(ev(2 * i + 2, result("cli:a", &"r".repeat(5000))));
+        }
+        let w = cli_work(&many);
+        assert!(w.len() < CLI_WORK_CHARS + 200, "bounded: {}", w.len());
+        assert!(w.contains("tool_99") && !w.contains("tool_0\n"), "the newest work is kept");
+        assert!(w.contains("left out"));
+        assert_eq!(cli_work(&[]), "");
+    }
+
+    #[test]
     fn tool_names_are_valid() {
         assert_eq!(tool_name("tellus 2d", "get.results"), "tellus_2d__get_results");
     }
@@ -705,12 +739,47 @@ struct CliAdapter {
     d: Arc<Domain>,
 }
 
-/// The prompt for one step: the agent's system prompt, how it works here, and the
-/// conversation as a transcript.
-fn cli_prompt(req: &th_hive::LlmRequest, program: &str, project: &std::path::Path) -> String {
+/// Room for the tool work of earlier runs in one prompt, and for one tool result in it.
+const CLI_WORK_CHARS: usize = 60_000;
+const CLI_WORK_RESULT_CHARS: usize = 3_000;
+
+/// The tool calls and results the program already made in the open turn, from the `cli:`
+/// events mirrored into the agent's session. They are not model history, so without this a
+/// step that continues the turn (after an empty reply, or once a program ends its run before
+/// the work is done, as Antigravity does after a number of tool calls) starts a fresh
+/// session that knows nothing of them, and redoes the same work until it gives up.
+/// The newest work is kept when it does not all fit.
+fn cli_work(events: &[th_hive::SessionEvent]) -> String {
+    let mut parts: Vec<String> = vec![];
+    for e in events {
+        match &e.body {
+            EventBody::TurnStart { .. } => parts.clear(),
+            EventBody::ToolCall { id, name, arguments } if id.starts_with("cli:") => parts.push(format!("\n## You called {name} with\n{}\n", clip(arguments, 2000))),
+            EventBody::ToolResult { id, text, is_error, .. } if id.starts_with("cli:") => {
+                parts.push(format!("\n## {}\n{}\n", if *is_error { "Tool error" } else { "Tool result" }, clip(text, CLI_WORK_RESULT_CHARS)))
+            }
+            _ => {}
+        }
+    }
+    let (mut kept, mut size) = (vec![], 0);
+    for p in parts.iter().rev() {
+        if size + p.len() > CLI_WORK_CHARS {
+            kept.push("\n(earlier calls left out for space)\n".to_string());
+            break;
+        }
+        size += p.len();
+        kept.push(p.clone());
+    }
+    kept.reverse();
+    kept.concat()
+}
+
+/// The prompt for one step: the agent's system prompt, how it works here, the conversation
+/// as a transcript, and the tool work already done on the last message.
+fn cli_prompt(req: &th_hive::LlmRequest, program: &str, project: &std::path::Path, work: &str) -> String {
     let mut s = req.system.clone();
     s.push_str(&format!(
-        "\n\n# How you work here\nYou are this agent inside TellusHive, run through {program} instead of a model API. Your tools are those of the MCP server `tellushive`: the built-in design tools, the standards library, your plugins, and `delegate` when you lead a team. Use them for every calculation, clause lookup, drawing, report and delegation, as the rules above require. Do not work engineering results out in your head, and do not write project files by other means when a tool can do it. The project folder is {}. When the work is done, reply with your final answer to the last message only.\n\n# Conversation so far\n",
+        "\n\n# How you work here\nYou are this agent inside TellusHive, run through {program} instead of a model API. Your tools are those of the MCP server `tellushive`: the built-in design tools, the standards library, your plugins, and `delegate` when you lead a team. Use them for every calculation, clause lookup, drawing, report and delegation, as the rules above require. Do not work engineering results out in your head. Your program's own file-editing and shell tools are refused here and do nothing: write every file with the tellushive tools `write_file` or `write_report`. The project folder is {}. When the work is done, reply with your final answer to the last message only.\n\n# Conversation so far\n",
         project.display()
     ));
     for m in &req.messages {
@@ -732,6 +801,10 @@ fn cli_prompt(req: &th_hive::LlmRequest, program: &str, project: &std::path::Pat
             "tool" => s.push_str(&format!("\n## Tool result\n{}\n", clip(&text, 6000))),
             _ => {}
         }
+    }
+    if !work.trim().is_empty() {
+        s.push_str("\n# Work you already did on the last message\nAn earlier run on this message made these tool calls before it ended. Their results are real and their files exist: do not repeat them, carry on from where they stop.\n");
+        s.push_str(work);
     }
     s.push_str("\n# Now reply to the last message.\n");
     s
@@ -805,7 +878,7 @@ impl th_hive::LlmAdapter for CliAdapter {
             command: exe,
             args: vec!["--mcp".into(), "--project".into(), project.dir.display().to_string(), "--agent".into(), agent.preset.id.clone(), "--session".into(), tools_sid.clone(), "--parent".into(), agent.id.clone(), "--depth".into(), agent.depth.to_string(), "--team-file".into(), team_file.display().to_string()],
         };
-        let prompt = cli_prompt(req, which.program(), &project.dir);
+        let prompt = cli_prompt(req, which.program(), &project.dir, &cli_work(&agent.session.events()));
         let workdir = project.dir.join("work");
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let follower = {
@@ -817,6 +890,12 @@ impl th_hive::LlmAdapter for CliAdapter {
         let _ = follower.join();
         let _ = std::fs::remove_file(&team_file);
         let out = r.map_err(|e| fail(format!("{}: {e}", which.program()), e == "cancelled"))?;
+        // shown in the chat, and told to the next step through cli_work
+        for (i, what) in out.refused.iter().enumerate() {
+            let id = format!("cli:refused-{tools_sid}-{i}");
+            agent.session.append(EventBody::ToolCall { id: id.clone(), name: format!("{} own tool", which.program()), arguments: json!({ "tool": what }).to_string() });
+            agent.session.append(EventBody::ToolResult { id, name: format!("{} own tool", which.program()), text: format!("Refused: {what} is {}'s own tool, which is not allowed here. Nothing was done by it. Use the tellushive tools instead: write_file or write_report to write a file, run_python to compute.", which.program()), is_error: true, meta: Value::Null });
+        }
         if !out.ok {
             return Err(fail(format!("{} reported an error: {}", which.program(), clip(&out.text, 1500)), false));
         }

@@ -408,7 +408,10 @@ fn run_quiet(prog: &std::path::Path, args: &[&str], strip: &[&str], limit: Durat
 pub const CLAUDE_AUTH_OVERRIDES: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
 
 /// Asks the program whether it is signed in: `claude auth status` (JSON), `codex login
-/// status`. Antigravity has no status command, so its login files are the sign.
+/// status`. Antigravity has no status command, but `agy models` fetches the account's model
+/// list from the server, which only a signed-in agy can; its login files are the fallback
+/// when that does not answer in time. (On Windows agy keeps its login in the system's
+/// credential store, so there are no login files to find.)
 fn sign_in_status(exe: &str, prog: &std::path::Path, subscription: bool) -> (bool, String) {
     let limit = Duration::from_secs(10);
     match exe {
@@ -423,6 +426,9 @@ fn sign_in_status(exe: &str, prog: &std::path::Path, subscription: bool) -> (boo
             parse_codex_status(ok, &out)
         }
         _ => {
+            if let Some((ok, out)) = run_quiet(prog, &["models"], &[], Duration::from_secs(25)) {
+                return parse_agy_models(ok, &out);
+            }
             let home = dirs::home_dir().unwrap_or_default();
             let signed = [home.join(".antigravity"), home.join(".gemini").join("oauth_creds.json")].iter().any(|p| p.exists());
             (signed, if signed { "login files found".into() } else { String::new() })
@@ -445,6 +451,15 @@ fn parse_claude_status(out: &str) -> (bool, String) {
         _ => String::new(),
     };
     (true, detail)
+}
+
+/// `agy models`: one `id<TAB>name` line per model when signed in.
+fn parse_agy_models(ok: bool, out: &str) -> (bool, String) {
+    let n = out.lines().filter(|l| l.split_once('\t').is_some_and(|(id, name)| !id.trim().is_empty() && !id.contains(' ') && !name.trim().is_empty())).count();
+    if !ok || n == 0 {
+        return (false, String::new());
+    }
+    (true, format!("{n} models"))
 }
 
 fn parse_codex_status(ok: bool, out: &str) -> (bool, String) {
@@ -654,6 +669,12 @@ mod tests {
         assert_eq!(parse_claude_status("not json").0, false);
         assert_eq!(parse_codex_status(true, "Logged in using ChatGPT\n"), (true, "ChatGPT".to_string()));
         assert_eq!(parse_codex_status(false, "Not logged in").0, false);
+        // agy models, as printed by agy 1.5 when signed in
+        let agy = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-low\tGemini 4 Carbon (Low)\n";
+        assert_eq!(parse_agy_models(true, agy), (true, "2 models".to_string()));
+        assert_eq!(parse_agy_models(false, agy).0, false, "a failed run is not signed in");
+        assert_eq!(parse_agy_models(true, "Fetching available models...\nError: please log in\tthen retry\n").0, false);
+        assert_eq!(parse_agy_models(true, "").0, false);
     }
 
     #[test]
