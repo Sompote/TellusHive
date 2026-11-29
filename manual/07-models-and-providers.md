@@ -10,6 +10,14 @@ Every agent and every bot runs on a language model, and a provider is where that
 
 Below these comes one card per provider. A model API provider has a **Base URL**, an **API key** (or the name of the environment variable that holds it, in **Key variable**), a **Default model**, a **Thinking** level, a switch for whether its models accept images, a **vLLM server** switch and **List models**, which asks the API which models it serves and so also checks the address and the key. **+ Provider (any OpenAI-compatible endpoint)** adds a provider of your own.
 
+## Find what is on this computer
+
+TellusHive can connect itself to the providers you already have. It scans on the first start and whenever the default model cannot run, for example when its key is missing, and the card **Find on this computer** at the top of **Settings › Models** runs the same scan with **Scan for providers**. The scan looks in three places. It reads the API keys of the providers it knows from your environment, under the names other tools use too, such as `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` and `GROQ_API_KEY`, and it also reads the keys that opencode has saved. It asks the usual ports of this computer for a running model server: Ollama, LM Studio, vLLM, llama.cpp and Jan. And it finds Claude Code, Codex and Antigravity.
+
+Every key it finds is checked against the provider's model list before it is used, so a key that has expired or been revoked is listed in red with the provider's answer and is not connected. A working provider is added, or its default model is set to one it serves, and the default and vision models move to a working provider only when the current one cannot run, so a scan never changes a set-up that works. A key from the environment stays there: the provider keeps the variable's name in **Key variable** and reads it when it calls. A key found only in opencode's settings is copied into TellusHive's own settings file, which only your user account can read.
+
+A window started from the Finder or the Dock does not see what your shell profile exports, such as a key set in `~/.zshrc`, so on macOS TellusHive asks your login shell for those variables when it starts. On Windows it reads your user and system variables, which also catches a key set after you logged in.
+
 ## The providers
 
 | Provider | What it is | Key |
@@ -32,6 +40,8 @@ Any agent or bot can run on Claude Code, Codex or Antigravity instead of a model
 
 **Settings › Coding agents** holds the settings of the three programs. Each has **Enabled**, **Program** (empty searches the usual places, and the line under the title says where it was found), **Arguments** and **Time limit**. For Claude Code and Codex, **Use my Claude subscription** and **Use my ChatGPT subscription** remove `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from the program's environment, so a key in your shell does not override the login. Claude Code runs with `--permission-mode acceptEdits` by default, which lets it edit files in the project's work folder but not run shell commands, and Codex runs in its workspace-write sandbox.
 
+**Scan for coding agents** at the top of **Settings › Coding agents** finds the three programs on PATH and in the folders npm, nvm, Homebrew, winget and their installers use, sets each program's path and switches it on. It also asks each program whether you are signed in, with `claude auth status` and `codex login status`, and shows the answer, such as "signed in: Claude team plan" or "signed in: ChatGPT". Antigravity has no such command, so its login files are taken as the sign. A program that is installed but not signed in shows **Sign in**, which runs the program's own sign-in (`claude auth login --claudeai`, `codex login` or `agy login`) and opens your browser, and the scan runs again when you finish.
+
 ![Settings › Coding agents: Claude Code, Codex and Antigravity](images/settings-coding-agents.webp)
 
 These programs are much slower per step than a model API, because each step starts the program with its own large system prompt, so they suit programming tasks and careful checks better than routine design steps. A team can mix providers freely, for example a coordinator on Claude Code that delegates to a designer on DeepSeek.
@@ -51,7 +61,7 @@ When **Default model** is empty, the agents use the model the server lists, so y
 
 ## Thinking
 
-**Thinking** decides how much a model reasons before it answers: off, low, medium or high, or the provider's default. Every provider and agent starts with thinking off, because reasoning makes routine steps much slower. In one recorded pile-cap run, the designer on DeepSeek V4.1 Flash spent 85 to 176 s per step writing up to 90,000 characters of reasoning, whereas with thinking off its steps took 2 to 13 s. Switch thinking on for an agent whose work needs judgement, such as the checker, and leave it off for the drafter and the reporter. The level is set per provider in **Models**, per agent in **Team**, and per bot in its **Setup**, and a provider that does not support it ignores it.
+**Thinking** decides how much a model reasons before it answers: off, low, medium or high, or the provider's default. Every provider and agent starts with thinking off, because reasoning makes routine steps much slower. In one recorded pile-cap run, the designer on DeepSeek V4.1 Flash spent 85 to 176 s per step writing up to 90,000 characters of reasoning, whereas with thinking off its steps took 2 to 13 s. Switch thinking on for an agent whose work needs judgement, such as the checker, and leave it off for the drafter and the reporter. The level is set per provider in **Models**, per agent in **Teams**, and per bot in its **Setup**, and a provider that does not support it ignores it.
 
 ## A bot's own API
 

@@ -4,15 +4,15 @@ This chapter takes you from the download to a first answer from a bot. It covers
 
 ## Install TellusHive
 
-Download the file for your computer from the [release page](https://github.com/Sompote/TellusHive/releases/latest). The macOS download is `TellusHive-0.2.2-macos-universal.zip`, which runs on both Apple silicon and Intel Macs with macOS 11 or newer, and the Windows download is `TellusHive-0.2.2-windows-x64.zip` for 64-bit Windows 10 or 11. Neither program is signed by Apple or Microsoft, so the first start needs one extra step.
+Download the file for your computer from the [release page](https://github.com/Sompote/TellusHive/releases/latest). The macOS download is `TellusHive-0.3.0-macos-universal.zip`, which runs on both Apple silicon and Intel Macs with macOS 11 or newer, and the Windows download is `TellusHive-0.3.0-windows-x64.zip` for 64-bit Windows 10 or 11. Neither program is signed by Apple or Microsoft, so the first start needs one extra step.
 
-On macOS, unzip the file and move `TellusHive.app` to the Applications folder. Right-click the app and choose **Open** the first time, because a double-click on an unsigned app only shows a warning. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once in Terminal. On Windows, unzip the folder and start `tellushive.exe`, and if SmartScreen warns, choose **More info** and then **Run anyway**. From 0.2.1 the Windows build is made and tested on Windows, and it needs no Visual C++ runtime.
+On macOS, unzip the file and move `TellusHive.app` to the Applications folder. Right-click the app and choose **Open** the first time, because a double-click on an unsigned app only shows a warning. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once in Terminal. On Windows, unzip the folder and start `tellushive.exe`, and if SmartScreen warns, choose **More info** and then **Run anyway**. The 0.3.0 Windows build is cross-compiled on macOS and has not yet been tested on a Windows machine, so if it misbehaves, use [0.2.2](https://github.com/Sompote/TellusHive/releases/tag/v0.2.2), the last Windows build made and tested on Windows.
 
 To build TellusHive from source instead, install [Rust](https://rustup.rs), then run `git clone https://github.com/Sompote/TellusHive.git`, `cd TellusHive`, `cargo build --release` and `./target/release/tellushive`.
 
 ## The first start
 
-TellusHive opens on the **Home** page. On the first start it makes a project called **First project** in your projects folder (`~/Documents/TellusHive` unless you change it), adds the design office team with its nine agents, and looks for the engineering programs it knows, such as Tellus, Pondus and Aedifex, so they are ready as plugins.
+TellusHive opens on the **Home** page. On the first start it makes a project called **First project** in your projects folder (`~/Documents/TellusHive` unless you change it), adds the design office team with its nine agents, and looks for the engineering programs it knows, such as Tellus, Pondus and Aedifex, so they are ready as plugins. It also scans the computer for what you already use: API keys in your environment, keys saved by opencode, model servers such as Ollama or LM Studio, Claude Code, Codex and Antigravity, and the MCP servers of your other AI tools, and connects what works ([chapter 7](07-models-and-providers.md)). The status bar says what it found and connected.
 
 ![The Home page with the example projects, your templates, a brief box and the recent projects](images/home.webp)
 
@@ -20,7 +20,7 @@ The Home page has four parts. **Start a project** offers an empty project and th
 
 ## Add a model
 
-The agents need a language model, so give TellusHive one before you ask for a design. Open **Settings** (the gear at the top right of the window, or **Settings** at the bottom of the Home rail) and choose **Models**. There are three ways to start, and you can mix them later.
+The agents need a language model. If the first start found and connected one, you can start at once; otherwise give TellusHive one before you ask for a design, or press **Scan for providers** after you set one up. Open **Settings** (the gear at the top right of the window, or **Settings** at the bottom of the Home rail) and choose **Models**. There are three ways to start, and you can mix them later.
 
 1. **An API key.** The default provider is OpenRouter with the model `deepseek/deepseek-v4.1-flash-1017`, which uses tools and reads images. Paste your OpenRouter key into **API key** under **Provider: openrouter**, or set the environment variable `OPENROUTER_API_KEY` before you start TellusHive. A DeepSeek key works the same way under **Provider: deepseek** (`DEEPSEEK_API_KEY`).
 2. **Your Claude or ChatGPT subscription.** If Claude Code or Codex is installed and signed in on this computer, choose the provider `claude-code` or `codex` for a bot or an agent, and it runs on your subscription with no API key.
@@ -30,11 +30,11 @@ The agents need a language model, so give TellusHive one before you ask for a de
 
 ## How the window is laid out
 
-The bar at the top of the window shows the open project on the left, with a menu to switch projects, and the three layers of the program in the middle: **Bots**, **Team** and **Project**. The gear opens **Settings** and the moon switches between the light and dark theme. While the agents work, the bar also shows how many are working, the elapsed time, **Stop** and **Watch**, which opens the Design office where the team's task is running.
+The bar at the top of the window shows the open project on the left, with a menu to switch projects, and the two modes of the program in the middle: **Bot mode**, with its pages **Bots** and **Teams**, and **Project mode**. The gear opens **Settings** and the moon switches between the light and dark theme. While the agents work, the bar also shows how many are working, the elapsed time, **Stop** and **Watch**, which opens the Design office where the team's task is running.
 
-![The top bar while three agents work, with the elapsed time, Stop and Watch](images/bots-working-bar.webp)
+![The top bar in Bot mode while three agents work: the two modes, the Bots and Teams pages, the elapsed time, Stop and Watch](images/bots-working-bar.webp)
 
-The three layers build on each other. A **bot** is the one you talk to, a project manager with its own name, face and character. A **team** is the design office a bot can call, led by its coordinator and staffed by specialist agents. A **project** is what they work on, a folder with its description, notes, standards, plugins and results. You can work at any layer: talk to a bot in **Bots**, talk to a whole team in the **Design office**, or set up the team and the project in **Team** and **Project**. The status bar at the bottom shows how many standards the project follows, how many agents the team has and how many plugins are connected.
+The parts build on each other. A **bot** is the one you talk to, with its own name, face and character. A **team** is the design office a bot can call, led by its coordinator and staffed by specialist agents. A **project** is what they work on, a folder with its description, notes, standards, plugins and results. Bot mode is where you talk to a bot in **Bots**, talk to a whole team in the **Design office**, and set up teams in **Teams**. Project mode is where one bot manages a project: you choose the manager, draw the teams and bots that work on the project with their assignments, and see every file of the project ([chapter 4](04-projects.md)). The status bar at the bottom shows how many standards the project follows, how many agents the team has and how many plugins are connected.
 
 ## Your first design
 

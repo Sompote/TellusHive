@@ -10,11 +10,12 @@ The same program opens the window or runs in a terminal, depending on how you st
 tellushive                                    # the window
 tellushive run --project DIR "Design a ..."   # one turn of the project's team, printed in the terminal
 tellushive plugins [--project DIR]            # the plugin tree and each plugin's state
+tellushive scan [--apply]                     # the providers, coding agents and MCP servers on this computer
 tellushive --mcp --project DIR                # the engineering tools as an MCP server on stdio
 tellushive serve [--port 8796] [--token T]    # the bots over HTTP, for the iPhone app
 ```
 
-`run` continues the same conversation as the window's for that project's team and prints every step, the files made and a token report at the end, so it suits scripted checks. `--mcp` offers TellusHive's own tools (calculations, the standards library and the rest) to another agent such as Claude Code, which is different from the bots' MCP server described in [chapter 6](06-plugins-and-mcp.md).
+`run` continues the same conversation as the window's for that project's team and prints every step, the files made and a token report at the end, so it suits scripted checks. `--mcp` offers TellusHive's own tools (calculations, the standards library and the rest) to another agent such as Claude Code, which is different from the bots' MCP server described in [chapter 6](06-plugins-and-mcp.md). `scan` lists what the scan of [chapter 7](07-models-and-providers.md) finds, without printing any key, and `scan --apply` connects it as the window does on its first start.
 
 ## Where TellusHive keeps its files
 
@@ -30,7 +31,7 @@ Each project is its own folder, under `~/Documents/TellusHive` by default ([chap
 
 **The agents cite nothing, or cite the wrong standard.** Check that the project follows the right standards under **Project › Standards**, and try the same question in the search box there. If the library has no matching clause, import the standard, and if the clauses come back badly split, import a cleaned-up Markdown copy ([chapter 5](05-standards-library.md)).
 
-**A run takes too long.** Turn thinking off for routine agents, give each agent only the tools and plugins it uses, set a **Time limit** per agent in **Team**, and check the limits under **Settings › General**. A bot that works alone answers small questions much faster than a whole team.
+**A run takes too long.** Turn thinking off for routine agents, give each agent only the tools and plugins it uses, set a **Time limit** per agent in **Teams**, and check the limits under **Settings › General**. A bot that works alone answers small questions much faster than a whole team.
 
 **An agent cannot save a file on Windows.** Windows cannot store a file name that contains `< > : " | ? *`, that is a device name such as `CON` or `NUL`, or that ends in a dot or a space, so TellusHive refuses such a name with the reason and the agent picks another one. Ask the agent to rename the file if it keeps trying.
 

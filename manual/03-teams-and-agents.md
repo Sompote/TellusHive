@@ -24,7 +24,7 @@ The team keeps to the work you ask for, so a slope analysis does not start the B
 
 ## The Team workspace
 
-Click **Team** in the top bar. The panel on the left lists the saved teams under **Teams**, with **+ New team**, and the agents of the chosen team below, where a click on an agent opens its settings. The canvas in the middle draws the team as a graph: each agent is a card with its provider, model, tools, skills and plugins, the coordinator carries a star, and each arrow means one agent may hand tasks to another.
+In Bot mode, click **Teams** in the top bar. The panel on the left lists the saved teams under **Teams**, with **+ New team**, and the agents of the chosen team below, where a click on an agent opens its settings. The canvas in the middle draws the team as a graph: each agent is a card with its provider, model, tools, skills and plugins, the coordinator carries a star, and each arrow means one agent may hand tasks to another.
 
 The bar above the canvas holds the team menu, **Save**, **Save as…**, **Add agent** and **More**, which has **Rename team…**, **Delete team…**, **New team…** and **Reset to the default design office**. The reset brings back the built-in wording after an update, so use it if you have not changed the team yourself, or note your changes first and add them again after.
 

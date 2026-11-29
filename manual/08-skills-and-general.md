@@ -10,7 +10,7 @@ A skill is a folder of expert knowledge that an agent loads when it needs it, su
 
 The **Skills** page lists the skills found, with three ways to add one. **+ Add skill folder…** copies a skill folder, **+ Add .skill or .zip file…** unpacks a packaged skill, and **+ New skill** writes a new one from a **Name** and a **Description**, which you then fill in with its method. New skills go into TellusHive's own skills folder, whereas skills in other folders, such as `~/.claude/skills`, are used but not changed here. **Skill folders** lists the folders that are scanned, and **+ Folder** adds another.
 
-Give skills to agents in the **Team** layer, with **All skills** or by ticking them one by one, and to a bot in its **Setup**.
+Give skills to agents in the **Teams** page, with **All skills** or by ticking them one by one, and to a bot in its **Setup**.
 
 ## General
 
@@ -20,9 +20,9 @@ Give skills to agents in the **Team** layer, with **All skills** or by ticking t
 
 **Models.** **Open the program's window when the agents work in a model** opens the window of an analysis program so you see the model the agents build. Aedifex follows the agents live, whereas Pondus, Tellus and Tellus3D open when the task ends, and you can open them again from **Models** to see a newer state.
 
-**Python.** **Python interpreter** chooses the Python that the `run_python` tool uses to run scripts in the project's `work/` folder. Empty uses the first `python3` found, and the line below names it. On Windows, empty finds Python from python.org, conda (Miniconda, Miniforge or Anaconda) and the Microsoft Store, preferring the newest python.org install and taking a Store install last. Install the packages your scripts need, such as NumPy or SciPy, into that interpreter. An agent can run Python only if `run_python` is switched on for it in **Team**.
+**Python.** **Python interpreter** chooses the Python that the `run_python` tool uses to run scripts in the project's `work/` folder. Empty uses the first `python3` found, and the line below names it. On Windows, empty finds Python from python.org, conda (Miniconda, Miniforge or Anaconda) and the Microsoft Store, preferring the newest python.org install and taking a Store install last. Install the packages your scripts need, such as NumPy or SciPy, into that interpreter. An agent can run Python only if `run_python` is switched on for it in **Teams**.
 
-**Agent limits.** **Stop after failures** stops an agent whose tool fails this many times in a row with the same error, and tells the coordinator why (0 never stops). **Stalled reply** abandons a model reply that sends nothing for this many seconds and asks again (0 waits for ever). **Longest reply** abandons one model reply that runs longer than this many minutes and asks again (0 sets no limit). The time limit of a whole delegated task is set per agent in **Team**.
+**Agent limits.** **Stop after failures** stops an agent whose tool fails this many times in a row with the same error, and tells the coordinator why (0 never stops). **Stalled reply** abandons a model reply that sends nothing for this many seconds and asks again (0 waits for ever). **Longest reply** abandons one model reply that runs longer than this many minutes and asks again (0 sets no limit). The time limit of a whole delegated task is set per agent in **Teams**.
 
 **Appearance.** **Dark theme** switches the window to dark colours, and the moon at the top right of the window does the same.
 

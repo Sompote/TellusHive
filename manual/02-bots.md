@@ -6,7 +6,7 @@ A bot is your project manager. You talk to it in a chat the way you would messag
 
 ## The Bots workspace
 
-Click **Bots** in the top bar. The rail on the left shows your bots as round pictures, with a small team mark on those that call other bots or teams and a pulsing dot on one that is working, and below them **Teams**, which opens into the saved teams so you can also talk to a team directly. The chat with the chosen bot fills the middle. At the top right of the chat, the line of grey text says what the bot calls and which model it runs on, **New conversation** clears the chat, and the chip with the bot's picture and name opens its profile on the right.
+In Bot mode, click **Bots** in the top bar. The rail on the left shows your bots as round pictures, with a small team mark on those that call other bots or teams and a pulsing dot on one that is working, and below them **Teams**, which opens into the saved teams so you can also talk to a team directly. The chat with the chosen bot fills the middle. At the top right of the chat, the line of grey text says what the bot calls and which model it runs on, **New conversation** clears the chat, and the chip with the bot's picture and name opens its profile on the right.
 
 ## Make a bot
 
