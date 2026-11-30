@@ -28,21 +28,20 @@ number, and the engineer checks the result. Click the picture to play it on the 
 
 ## Download
 
-Version 0.3.1 for Windows and 0.3.0 for macOS (developer preview), from the release pages of
-[0.3.1](https://github.com/Sompote/TellusHive/releases/tag/v0.3.1) and
-[0.3.0](https://github.com/Sompote/TellusHive/releases/tag/v0.3.0):
+Version 0.3.1 for Windows and macOS (developer preview), from the
+[0.3.1 release page](https://github.com/Sompote/TellusHive/releases/tag/v0.3.1):
 
 | System | Download | What it is |
 |---|---|---|
 | Windows 10 or 11, 64-bit | [TellusHive-0.3.1-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.1/TellusHive-0.3.1-windows-x64.zip) | `tellushive.exe`, no installer needed |
-| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.0-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.0/TellusHive-0.3.0-macos-universal.zip) | `TellusHive.app`, one universal program |
+| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.1-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.1/TellusHive-0.3.1-macos-universal.zip) | `TellusHive.app`, one universal program |
 
 The programs are not signed by Apple or Microsoft, so the first start needs one extra step. On
 macOS, unzip the file, move `TellusHive.app` to Applications, then right-click it and choose
 **Open** (or run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once). On Windows,
 unzip the folder and start `tellushive.exe`; if SmartScreen warns, choose **More info → Run
-anyway**. The 0.3.1 Windows build is made and tested on Windows. The Mac download stays 0.3.0
-until its 0.3.1 build follows.
+anyway**. The 0.3.1 Windows build is made and tested on Windows, and the Mac build is tested on
+macOS, including a new user's first start.
 
 ### What is new in 0.3.1
 
