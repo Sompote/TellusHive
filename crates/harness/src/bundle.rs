@@ -718,6 +718,37 @@ mod tests {
     }
 
     #[test]
+    fn usage_of_the_agents_a_coding_agent_delegated_to() {
+        let dir = std::env::temp_dir().join(format!("th_usage_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |id: &str, agent: &str, parent: Option<&str>, calls: &[(u64, u64)]| {
+            let mut s = json!({"seq":1,"ts":0,"type":"session/start","id":id,"agent":agent,"label":"","parent":parent,"depth":0}).to_string();
+            for (p, c) in calls {
+                s.push('\n');
+                s.push_str(&json!({"seq":2,"ts":0,"type":"assistant/message","text":"","finish":"stop","provider":"x","model":"claude-code","usage":{"prompt":p,"completion":c,"cached":0}}).to_string());
+            }
+            std::fs::write(dir.join(format!("{id}.jsonl")), s).unwrap();
+        };
+        // the coordinator's own chat is counted on the bus, not here
+        write("chat-1", "coordinator", None, &[(1000, 10)]);
+        write("coordinator-tools-2", "coordinator", Some("chat-1"), &[]);
+        write("designer-3", "designer", Some("coordinator-tools-2"), &[(200, 20), (300, 30)]);
+        write("designer-tools-4", "designer", Some("designer-3"), &[]);
+        write("checker-5", "checker", Some("designer-tools-4"), &[(50, 5)]);
+        write("other-6", "drafter", Some("someone-else"), &[(9, 9)]);
+        std::fs::write(dir.join("broken.jsonl"), "not json").unwrap();
+        let u = descendant_usage(&dir, "coordinator-tools-2");
+        let sum = |a: &str| u.iter().filter(|x| x.agent == a).map(|x| (x.prompt, x.completion)).fold((0, 0), |s, x| (s.0 + x.0, s.1 + x.1));
+        assert_eq!(u.len(), 3, "{u:?}");
+        assert_eq!(sum("designer"), (500, 50));
+        assert_eq!(sum("checker"), (50, 5), "a grandchild is counted too");
+        assert_eq!(sum("drafter"), (0, 0), "another tree is not");
+        assert_eq!(sum("coordinator"), (0, 0), "the root agent counts itself");
+        assert!(descendant_usage(&dir.join("missing"), "x").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn tool_names_are_valid() {
         assert_eq!(tool_name("tellus 2d", "get.results"), "tellus_2d__get_results");
     }
@@ -810,6 +841,73 @@ fn cli_prompt(req: &th_hive::LlmRequest, program: &str, project: &std::path::Pat
     s
 }
 
+/// One model call found in a session file.
+#[derive(Debug, PartialEq)]
+struct CallUsage {
+    agent: String,
+    model: String,
+    prompt: u64,
+    completion: u64,
+}
+
+/// The model calls of every session below `root` (a coding agent's tool session): the agents
+/// it delegated to, and theirs in turn, which run in other processes and write only their
+/// session files. Sessions are linked by the `parent` of their `session/start` line.
+fn descendant_usage(dir: &std::path::Path, root: &str) -> Vec<CallUsage> {
+    use std::io::BufRead;
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut parent_of: Vec<(String, String, PathBuf)> = vec![];
+    for e in rd.flatten() {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "jsonl") {
+            continue;
+        }
+        let Ok(f) = std::fs::File::open(&path) else { continue };
+        let mut first = String::new();
+        if std::io::BufReader::new(f).read_line(&mut first).is_err() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(first.trim()) else { continue };
+        if v["type"] == "session/start" {
+            if let (Some(id), Some(parent)) = (v["id"].as_str(), v["parent"].as_str()) {
+                parent_of.push((id.to_string(), parent.to_string(), path));
+            }
+        }
+    }
+    let mut below: HashSet<String> = HashSet::from([root.to_string()]);
+    let mut files = vec![];
+    loop {
+        let found: Vec<(String, PathBuf)> = parent_of.iter().filter(|(id, p, _)| below.contains(p) && !below.contains(id)).map(|(id, _, f)| (id.clone(), f.clone())).collect();
+        if found.is_empty() {
+            break;
+        }
+        for (id, f) in found {
+            below.insert(id);
+            files.push(f);
+        }
+    }
+    files.sort();
+    let mut out = vec![];
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let mut agent = String::new();
+        for line in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            match v["type"].as_str() {
+                Some("session/start") => agent = v["agent"].as_str().unwrap_or("").to_string(),
+                Some("assistant/message") => out.push(CallUsage {
+                    agent: agent.clone(),
+                    model: v["model"].as_str().unwrap_or("").to_string(),
+                    prompt: v["usage"]["prompt"].as_u64().unwrap_or(0),
+                    completion: v["usage"]["completion"].as_u64().unwrap_or(0),
+                }),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Follows the tool session the program's MCP server writes and copies its calls and results
 /// into the calling agent's session (as `cli:` calls: logged and shown, not model history).
 fn mirror(path: PathBuf, to: Arc<Agent>, done: Arc<std::sync::atomic::AtomicBool>) {
@@ -889,6 +987,13 @@ impl th_hive::LlmAdapter for CliAdapter {
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = follower.join();
         let _ = std::fs::remove_file(&team_file);
+        // the agents this one delegated to ran in the program's tool server, another process:
+        // their model use is in their session files, not on this engine's event bus
+        let team = self.d.team();
+        for u in descendant_usage(&project.dir.join("sessions"), &tools_sid) {
+            let name = team.agents.iter().find(|a| a.id == u.agent).map(|a| a.name.clone()).unwrap_or(u.agent);
+            self.d.send(Event::Usage { run: agent.run, agent: name, model: u.model, prompt: u.prompt, completion: u.completion });
+        }
         let out = r.map_err(|e| fail(format!("{}: {e}", which.program()), e == "cancelled"))?;
         // shown in the chat, and told to the next step through cli_work
         for (i, what) in out.refused.iter().enumerate() {

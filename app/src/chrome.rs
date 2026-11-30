@@ -474,6 +474,14 @@ pub fn remove_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 }
 
 /// A text-only action in the accent colour ("+ Layer").
+/// The system's file manager, for "Show in …" buttons.
+pub const FILE_MANAGER: &str = if cfg!(target_os = "macos") { "Finder" } else if cfg!(windows) { "Explorer" } else { "the file manager" };
+
+/// "Show in Finder" on macOS, "Show in Explorer" on Windows.
+pub fn show_in() -> String {
+    format!("Show in {FILE_MANAGER}")
+}
+
 pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let t = tokens(ui);
     ui.add(egui::Button::new(egui::RichText::new(text).font(medium_font(12.5)).color(t.accent_text)).frame(false))

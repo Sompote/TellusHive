@@ -172,7 +172,7 @@ impl FileTree {
                     chrome::open_path(&path);
                     ui.close_menu();
                 }
-                if ui.button(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" }).clicked() {
+                if ui.button(crate::chrome::show_in()).clicked() {
                     chrome::open_path(path.parent().unwrap_or(&path));
                     ui.close_menu();
                 }

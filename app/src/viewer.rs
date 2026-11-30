@@ -105,12 +105,13 @@ impl Viewer {
                 };
                 let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 28.0), egui::Sense::hover());
                 icons::paint(ui, icon, r.shrink2(egui::vec2(4.0, 6.0)), t.accent_text);
-                ui.label(RichText::new(&name).font(medium_font(13.5)));
+                // the controls are laid out first, from the right; the name takes what is left
+                // and is shortened, so a long name never runs under them
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icons::button(ui, Icon::Close, "Close", false).clicked() {
                         self.path = None;
                     }
-                    if icons::button(ui, Icon::Folder, "Show in folder", false).clicked() {
+                    if icons::button(ui, Icon::Folder, &chrome::show_in(), false).clicked() {
                         if let Some(d) = p.parent() {
                             chrome::open_path(d);
                         }
@@ -152,6 +153,9 @@ impl Viewer {
                             self.zoom = 1.0;
                         }
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&name).font(medium_font(13.5))).truncate()).on_hover_text(&name);
+                    });
                 });
             });
         });

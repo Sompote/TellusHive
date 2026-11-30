@@ -686,7 +686,7 @@ impl BotsView {
             ui.label(RichText::new(if own { "Its own folder".to_string() } else { format!("Project: {}", s.project.info.name) }).size(14.0));
             ui.label(RichText::new(chrome::display_path(&s.project.dir).display().to_string()).size(11.5).color(t.text_faint));
             ui.horizontal(|ui| {
-                if ui.button("Show in Finder").clicked() {
+                if ui.button(crate::chrome::show_in()).clicked() {
                     chrome::open_path(&s.project.dir);
                 }
                 if ui.add_enabled(!s.chat.busy(), egui::Button::new("New conversation")).on_hover_text("Clears this chat; the old conversation stays in the sessions folder").clicked() {

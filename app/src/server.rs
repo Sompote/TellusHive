@@ -140,7 +140,14 @@ pub fn run(args: &[String]) -> i32 {
         let server = server.clone();
         std::thread::spawn(move || {
             let _ = conn.set_read_timeout(Some(Duration::from_secs(60)));
-            if let Err(e) = connection(&server, conn) {
+            let end = conn.try_clone().ok();
+            let r = connection(&server, conn);
+            // the reply is complete (an event stream ends with its task): end the connection
+            // itself, not only this handle (see th_mcp::close_connection)
+            if let Some(c) = end {
+                th_mcp::close_connection(&c);
+            }
+            if let Err(e) = r {
                 if e.kind() != std::io::ErrorKind::BrokenPipe {
                     eprintln!("connection: {e}");
                 }
@@ -357,12 +364,22 @@ fn bot_route(server: &Server, bot: &Bot, method: &str, rest: &[&str], req: &Requ
             if req.body.is_empty() {
                 return error(out, "400 Bad Request", "empty file");
             }
+            // a name Windows cannot store (CON, a ':' …) is refused with the reason, as the
+            // agents' own file tools do
+            if cfg!(windows) {
+                // the name as sent: "a:b.txt" would otherwise lose its "a:" as a drive letter
+                let sent = req.query.get("name").and_then(|n| n.rsplit(['/', '\\']).next()).unwrap_or(&name).to_string();
+                if let Some(why) = th_harness::project::windows_name_problem(&sent) {
+                    return error(out, "400 Bad Request", &format!("{why}: rename the file and upload it again"));
+                }
+            }
             let project = match bot.project() {
                 Ok(p) => p,
                 Err(e) => return error(out, "500 Internal Server Error", &e),
             };
             let tmp = std::env::temp_dir().join(format!("tellushive-upload-{}", th_harness::config::BridgeSettings::new_token()));
-            let r = std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(tmp.join(&name), &req.body)).map_err(|e| e.to_string()).and_then(|_| project.attach(&tmp.join(&name)));
+            // the staging folder is the server's own business: an error names the file only
+            let r = std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(tmp.join(&name), &req.body)).map_err(|e| format!("could not save '{name}': {}", e.kind())).and_then(|_| project.attach(&tmp.join(&name)));
             let _ = std::fs::remove_dir_all(&tmp);
             match r {
                 Ok(p) => json_reply(out, "200 OK", &json!({ "path": project.rel(&p), "name": p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default() })),

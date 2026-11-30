@@ -268,7 +268,7 @@ impl App {
                 }
                 let dir2 = dir.clone();
                 resp.context_menu(|ui| {
-                    if ui.button(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" }).clicked() {
+                    if ui.button(chrome::show_in()).clicked() {
                         chrome::open_path(&dir2);
                         ui.close_menu();
                     }
@@ -367,6 +367,8 @@ impl App {
                 }
             }
         }
+        // a plugin still working in the folder keeps Windows from moving it
+        self.engine.plugins.release(dir);
         let (tx, rx) = std::sync::mpsc::channel();
         let dir = dir.to_path_buf();
         std::thread::spawn(move || {

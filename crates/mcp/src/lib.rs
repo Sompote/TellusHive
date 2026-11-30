@@ -19,6 +19,15 @@ pub const PROTOCOL: &str = "2025-03-26";
 
 /// On Windows a program started from the window (which has no console) would open a console
 /// window of its own; this keeps it hidden. A program with its own window still shows it.
+/// Ends an HTTP connection the server is done with, so the client sees the end of the reply
+/// at once. Dropping the stream only closes this process's handle; on Windows another process
+/// can still hold the connection (a plugin program started during the request did, here),
+/// and the client would then wait for that program to exit. `shutdown` ends the connection
+/// itself, whoever else holds it.
+pub fn close_connection(stream: &std::net::TcpStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
 pub fn hide_console(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
@@ -280,7 +289,7 @@ impl Client {
     }
 
     /// Ends a stdio server (its later calls then fail, and the caller starts a new one).
-    fn kill(&self) {
+    pub fn kill(&self) {
         if let Transport::Stdio { child, .. } = &mut *self.transport.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = child.kill();
             let _ = child.wait();
@@ -474,7 +483,11 @@ pub fn serve_http(name: &str, addr: &str, token: Option<String>, tools: Vec<Serv
         for conn in listener.incoming().flatten() {
             let shared = shared.clone();
             std::thread::spawn(move || {
+                let end = conn.try_clone().ok();
                 let _ = http_connection(conn, &shared.0, shared.1.as_deref(), &shared.2);
+                if let Some(c) = end {
+                    close_connection(&c);
+                }
             });
         }
     });
@@ -545,6 +558,30 @@ fn http_connection(conn: std::net::TcpStream, name: &str, token: Option<&str>, t
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_connection_ends_although_another_handle_is_open() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            // another holder of the same connection, as a plugin program was
+            let other = c.try_clone().unwrap();
+            c.write_all(b"reply").unwrap();
+            close_connection(&c);
+            drop(c);
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            drop(other);
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        client.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let mut got = String::new();
+        let r = client.read_to_string(&mut got);
+        assert!(r.is_ok(), "the client sees the end before the other handle goes: {r:?}");
+        assert_eq!(got, "reply");
+        server.join().unwrap();
+    }
 
     #[test]
     fn parses_text_and_images() {

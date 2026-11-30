@@ -417,7 +417,9 @@ impl PluginsView {
                 if !v.trim().is_empty() {
                     ui.horizontal(|ui| {
                         chrome::row_label(ui, k);
-                        ui.label(RichText::new(v).size(12.5).color(t.text_dim));
+                        // wraps in the width that is left: a long description or program path
+                        // would otherwise widen the card past the window
+                        ui.add(egui::Label::new(RichText::new(v).size(12.5).color(t.text_dim)).wrap());
                     });
                 }
             };

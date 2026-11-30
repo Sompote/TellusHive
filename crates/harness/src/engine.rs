@@ -94,6 +94,24 @@ impl Plugins {
         }
         self.set_state(name, PluginState::Off);
     }
+    /// Ends every program that runs in `dir` or a folder inside it. A running program's
+    /// working folder cannot be renamed, moved or deleted on Windows ("being used by another
+    /// process"), so a project is released before it goes to the Recycle Bin, and when the
+    /// window moves on to another project. Returns the plugins ended.
+    pub fn release(&self, dir: &Path) -> Vec<String> {
+        let inside: Vec<(String, Arc<Client>)> = self
+            .clients
+            .lock()
+            .map(|m| m.iter().filter(|(_, c)| runs_in(&c.config.cwd, dir)).map(|(n, c)| (n.clone(), c.clone())).collect())
+            .unwrap_or_default();
+        for (name, c) in &inside {
+            // an agent's tool list may still hold the client, so the program is ended here
+            // rather than when the last copy is dropped
+            c.kill();
+            self.disconnect(name);
+        }
+        inside.into_iter().map(|(n, _)| n).collect()
+    }
     pub fn get(&self, name: &str) -> Option<Arc<Client>> {
         self.clients.lock().ok().and_then(|m| m.get(name).cloned())
     }
@@ -108,14 +126,17 @@ impl Plugins {
     pub fn ensure_for(&self, settings: &Settings, name: &str, project: Option<&Path>) -> Result<Arc<Client>, String> {
         let live = live::spec(name).filter(|_| project.is_some());
         let bound = self.bound.lock().ok().and_then(|b| b.get(name).cloned());
+        let cfg = settings.plugins.iter().find(|p| p.name == name).ok_or_else(|| format!("plugin '{name}' is not configured"))?;
         if let Some(c) = self.get(name) {
-            // a program that has ended (stopped by the engineer, or crashed) is started again
-            if c.is_alive() && (live.is_none() || bound.as_deref() == project) {
+            // a program that has ended (stopped by the engineer, or crashed) is started again,
+            // and so is one still working in another project's folder
+            let other_project = project.is_some_and(|dir| cfg.cwd.trim().is_empty() && !c.config.cwd.trim().is_empty() && Path::new(&c.config.cwd) != dir);
+            if c.is_alive() && !other_project && (live.is_none() || bound.as_deref() == project) {
                 return Ok(c);
             }
+            c.kill();
             self.disconnect(name);
         }
-        let cfg = settings.plugins.iter().find(|p| p.name == name).ok_or_else(|| format!("plugin '{name}' is not configured"))?;
         if !cfg.enabled {
             return Err(format!("plugin '{name}' is switched off"));
         }
@@ -164,6 +185,37 @@ impl Plugins {
     }
     pub fn state_of(&self, name: &str) -> PluginState {
         self.state.lock().ok().and_then(|m| m.get(name).cloned()).unwrap_or(PluginState::Off)
+    }
+}
+
+/// Whether a program started in `cwd` works in `dir` or a folder inside it.
+fn runs_in(cwd: &str, dir: &Path) -> bool {
+    let cwd = cwd.trim();
+    if cwd.is_empty() || dir.as_os_str().is_empty() {
+        return false;
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(Path::new(cwd)).starts_with(canon(dir))
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn a_program_runs_in_its_folder_and_the_folders_inside() {
+        let root = std::env::temp_dir().join(format!("th_runs_in_{}", std::process::id()));
+        let (project, other) = (root.join("ทดสอบ & co"), root.join("ทดสอบ & co 2"));
+        std::fs::create_dir_all(project.join("models")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let s = |p: &Path| p.display().to_string();
+        assert!(runs_in(&s(&project), &project));
+        assert!(runs_in(&s(&project.join("models")), &project));
+        assert!(!runs_in(&s(&other), &project), "a sibling whose name starts the same is not inside");
+        assert!(!runs_in(&s(&project), &project.join("models")));
+        assert!(!runs_in("", &project), "a program without a working folder");
+        assert!(!runs_in(&s(&project), Path::new("")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

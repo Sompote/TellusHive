@@ -33,6 +33,22 @@ mod pdfview;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// `tellushive --help`.
+const USAGE: &str = concat!(
+    "TellusHive ",
+    env!("CARGO_PKG_VERSION"),
+    ": an AI design team for civil engineers\n\n",
+    "usage:\n",
+    "  tellushive                               the window\n",
+    "  tellushive --mcp [--project DIR]         this program's tools as an MCP server (stdio)\n",
+    "  tellushive run --project DIR \"message\"   one coordinator turn in the terminal\n",
+    "  tellushive serve [--port 8796]           the bots for the iPhone app (HTTP, no window)\n",
+    "  tellushive scan [--apply]                find model providers and coding agents here\n",
+    "  tellushive plugins [--project DIR]       the engine's plugins and tools\n",
+    "  tellushive --help                        this help\n\n",
+    "TELLUSHIVE_HOME=DIR keeps the settings, bots and standards in DIR instead of the usual data folder."
+);
+
 fn arg_value(args: &[String], key: &str) -> Option<String> {
     args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -40,11 +56,15 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(windows)]
-    if matches!(args.get(1).map(String::as_str), Some("run" | "serve" | "plugins" | "scan" | "--help" | "-h")) {
+    if matches!(args.get(1).map(String::as_str), Some("run" | "serve" | "plugins" | "scan" | "--help" | "-h" | "help")) {
         // SAFETY: plain Win32 call with a constant argument
         unsafe {
             windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
         }
+    }
+    if matches!(args.get(1).map(String::as_str), Some("--help" | "-h" | "help")) {
+        println!("{USAGE}");
+        return;
     }
     // the folders of the earlier name (AgenticDesign) move to TellusHive once
     for line in th_harness::config::migrate_legacy() {
@@ -130,7 +150,11 @@ fn run_scan(args: &[String]) -> i32 {
             return 1;
         }
         println!("{}", if r.applied.is_empty() { "Nothing to change.".to_string() } else { format!("Connected:\n  {}", r.applied.join("\n  ")) });
-        println!("Default model: {} {}", s.default_provider, s.default_model);
+        match s.provider(&s.default_provider) {
+            // a coding agent runs its own model; the model field is not used
+            Some(p) if p.is_cli() => println!("Default model: {}", p.name),
+            _ => println!("Default model: {} {}", s.default_provider, s.default_model),
+        }
     } else {
         println!("Run `tellushive scan --apply` to connect these (the window does it on its first start).");
     }

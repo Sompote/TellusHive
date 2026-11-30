@@ -158,10 +158,12 @@ pub fn serve_mcp(project_dir: &Path) -> Result<(), String> {
     let skills = Arc::new(skills::scan(&settings.skill_dirs));
     let settings = Arc::new(settings);
     // run_python stays inside the app: an external agent's own permission settings decide
-    // whether it may run code, and serving it here would bypass them
+    // whether it may run code, and serving it here would bypass them. The set-up tools change
+    // the project through an agent's engine (engine::SETUP_TOOLS), which this plain server
+    // does not run, so they are not offered rather than offered and then refused.
     let served = tools::builtin_specs()
         .into_iter()
-        .filter(|spec| spec.name != "run_python")
+        .filter(|spec| spec.name != "run_python" && !crate::engine::SETUP_TOOLS.contains(&spec.name.as_str()))
         .map(|spec| {
             let (p, l, s, st) = (project.clone(), library.clone(), skills.clone(), settings.clone());
             let name = spec.name.clone();

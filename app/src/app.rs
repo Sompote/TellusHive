@@ -268,6 +268,10 @@ impl App {
             return;
         }
         self.chat.save(&self.project.dir);
+        // the plugins work in the project folder: end them, or they keep working there (and
+        // on Windows keep the folder from being moved or deleted); the next use starts them
+        // in the new project
+        self.engine.plugins.release(&self.project.dir);
         // the programs' windows stay open, but they show the other project's models
         self.windows.clear();
         self.run_models.clear();
@@ -636,7 +640,7 @@ impl App {
                         ui.close_menu();
                         self.open_template_dialog();
                     }
-                    if ui.button("Show project in Finder").clicked() {
+                    if ui.button(format!("Show project in {}", chrome::FILE_MANAGER)).clicked() {
                         chrome::open_path(&self.project.dir);
                         ui.close_menu();
                     }
@@ -772,7 +776,7 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.chat.saved.details {
                         let (p, c) = self.chat.saved.tokens;
-                        ui.label(RichText::new(format!("{} · {} in · {} out", self.settings.default_model, crate::chat::fmt_tokens(p), crate::chat::fmt_tokens(c))).size(12.0).color(t.text_faint)).on_hover_text("Default model, and the tokens this project's conversation has used so far");
+                        ui.label(RichText::new(format!("{} · {} in · {} out", default_model_label(&self.settings), crate::chat::fmt_tokens(p), crate::chat::fmt_tokens(c))).size(12.0).color(t.text_faint)).on_hover_text("Default model, and the tokens this project's conversation has used so far");
                     }
                     ui.label(RichText::new("kN · m · MPa").size(12.0).color(t.text_dim));
                 });
@@ -872,7 +876,7 @@ impl App {
                             }
                         }
                     }
-                    if ui.button("Show in Finder").clicked() {
+                    if ui.button(chrome::show_in()).clicked() {
                         chrome::open_path(&app.project.dir);
                     }
                 });
@@ -926,7 +930,7 @@ impl App {
             });
             chrome::explorer(ui, "Folder", "", |ui| {
                 ui.label(RichText::new(app.project.dir.display().to_string()).monospace().size(11.0).color(t.text_dim));
-                if chrome::ghost_button(ui, "Show in Finder").clicked() {
+                if chrome::ghost_button(ui, &chrome::show_in()).clicked() {
                     chrome::open_path(&app.project.dir);
                 }
             });
@@ -970,8 +974,14 @@ impl App {
                         ui.painter().rect_stroke(r, 10.0, egui::Stroke::new(1.0_f32, if resp.hovered() { t.text_faint } else { t.separator }), egui::StrokeKind::Inside);
                         icons::paint(ui, *icon, egui::Rect::from_center_size(r.left_top() + egui::vec2(30.0, 30.0), egui::Vec2::splat(20.0)), t.accent_text);
                         ui.painter().text(r.left_top() + egui::vec2(52.0, 30.0), egui::Align2::LEFT_CENTER, title, medium_font(14.0), t.text);
-                        let g = ui.painter().layout(sub.clone(), egui::FontId::proportional(12.0), t.text_dim, w - 40.0);
+                        // the card has a fixed height: two lines at most, the rest on hover
+                        let mut job = egui::text::LayoutJob::simple(sub.clone(), egui::FontId::proportional(12.0), t.text_dim, w - 40.0);
+                        job.wrap.max_rows = 2;
+                        job.wrap.overflow_character = Some('…');
+                        let g = ui.painter().layout_job(job);
+                        let cut = g.elided;
                         ui.painter().galley(r.left_top() + egui::vec2(20.0, 52.0), g, t.text_dim);
+                        let resp = if cut { resp.on_hover_text(sub.as_str()) } else { resp };
                         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             go = Some(*ws);
                         }
@@ -1094,7 +1104,9 @@ impl App {
         }
         let spawned = th_mcp::hide_console(&mut std::process::Command::new(&cmd))
             .arg(&model)
-            .current_dir(model.parent().unwrap_or(&self.project.dir))
+            // the model is given by its full path; a window kept open after the engineer
+            // moves on must not hold the project folder (Windows cannot then delete it)
+            .current_dir(cmd.parent().filter(|d| d.is_dir()).map(std::path::Path::to_path_buf).unwrap_or_else(std::env::temp_dir))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1635,6 +1647,17 @@ impl App {
     }
 }
 
+/// The default model as the engineer knows it: a coding agent (Claude Code, Codex,
+/// Antigravity) by its name, since the model field is not what it runs; an API provider by
+/// its model, or by the provider when no model is set.
+fn default_model_label(s: &Settings) -> String {
+    match s.provider(&s.default_provider) {
+        Some(p) if p.is_cli() => p.name.clone(),
+        _ if s.default_model.trim().is_empty() => s.default_provider.clone(),
+        _ => s.default_model.clone(),
+    }
+}
+
 /// A row of the home rail: its icon and its label.
 fn rail_button(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
@@ -1835,7 +1858,7 @@ impl eframe::App for App {
                 egui::SidePanel::right("assistant").resizable(true).default_width(420.0).min_width(300.0).max_width(max_w).frame(chrome::dock_frame(ctx)).show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Assistant").font(medium_font(14.0)));
-                        ui.label(RichText::new(format!("{} · {}", self.team.name, self.settings.default_model)).small().color(t.text_dim));
+                        ui.label(RichText::new(format!("{} · {}", self.team.name, default_model_label(&self.settings))).small().color(t.text_dim));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("Close").clicked() {
                                 self.chat_open = false;

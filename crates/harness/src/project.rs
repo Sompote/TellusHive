@@ -241,6 +241,15 @@ impl Project {
     /// A path inside the project; rejects absolute paths and `..` that leave it.
     pub fn resolve(&self, rel: &str) -> Result<PathBuf, String> {
         let p = Path::new(rel.trim());
+        // a relative name such as "a:b.txt" reads as drive A: on Windows, and joining it would
+        // replace the project folder; name the real problem (the ':') instead of "outside"
+        if cfg!(windows) && !p.is_absolute() {
+            for seg in rel.trim().split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..") {
+                if let Some(why) = windows_name_problem(seg) {
+                    return Err(format!("{why}: choose another name for '{rel}'"));
+                }
+            }
+        }
         let joined = if p.is_absolute() { p.to_path_buf() } else { self.dir.join(p) };
         let mut norm = PathBuf::new();
         for c in joined.components() {
@@ -451,6 +460,15 @@ mod tests {
         assert!(p.resolve("calcs/a.json").is_ok());
         assert!(p.resolve("../x").is_err());
         assert!(p.resolve("/etc/passwd").is_err());
+        if cfg!(windows) {
+            // "a:b.txt" reads as drive A:; the reason given is the ':' (not "outside")
+            let e = p.resolve("work/a:b.txt").unwrap_err();
+            assert!(e.contains("':'") && !e.contains("outside"), "{e}");
+            let e = p.resolve("a:b.txt").unwrap_err();
+            assert!(e.contains("':'") && !e.contains("outside"), "{e}");
+            assert!(p.resolve("work/CON.txt").unwrap_err().contains("device name"));
+            assert!(p.resolve("work/../calcs/./ok.json").is_ok(), "dots are path steps, not names");
+        }
         std::fs::write(p.folder(ArtifactKind::Drawing).join("beam.svg"), "<svg/>").unwrap();
         std::fs::write(p.folder(ArtifactKind::Drawing).join("beam.dxf"), "0\nEOF").unwrap();
         let a = p.artifacts();

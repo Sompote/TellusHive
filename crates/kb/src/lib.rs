@@ -186,8 +186,12 @@ impl Library {
     }
 
     /// `<data dir>/TellusHive/standards` (on macOS
-    /// `~/Library/Application Support/TellusHive/standards`).
+    /// `~/Library/Application Support/TellusHive/standards`), or `$TELLUSHIVE_HOME/standards`
+    /// when the program's data folder is moved there (as the settings and bots are).
     pub fn default_root() -> PathBuf {
+        if let Some(home) = std::env::var_os("TELLUSHIVE_HOME").filter(|h| !h.is_empty()) {
+            return PathBuf::from(home).join("standards");
+        }
         dirs::data_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."))

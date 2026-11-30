@@ -492,7 +492,9 @@ impl ChatView {
     pub fn current_activity(&self) -> String {
         let a = self.active();
         match a.len() {
-            0 => "Getting started".into(),
+            // no agent at work: before the first starts, or after the last has answered
+            0 if self.finished.is_empty() => "Getting started".into(),
+            0 => "Finishing up".into(),
             1 => format!("{}: {}", a[0].agent, a[0].activity),
             2 | 3 => format!("{} are working at the same time", join_names(&a.iter().map(|l| l.agent.clone()).collect::<Vec<_>>())),
             n => format!("{n} agents are working at the same time"),
