@@ -28,20 +28,31 @@ number, and the engineer checks the result. Click the picture to play it on the 
 
 ## Download
 
-Version 0.3.1 for Windows and macOS (developer preview), from the
-[0.3.1 release page](https://github.com/Sompote/TellusHive/releases/tag/v0.3.1):
+Version 0.3.2 for macOS and 0.3.1 for Windows (developer preview), from the release pages of
+[0.3.2](https://github.com/Sompote/TellusHive/releases/tag/v0.3.2) and
+[0.3.1](https://github.com/Sompote/TellusHive/releases/tag/v0.3.1):
 
 | System | Download | What it is |
 |---|---|---|
 | Windows 10 or 11, 64-bit | [TellusHive-0.3.1-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.1/TellusHive-0.3.1-windows-x64.zip) | `tellushive.exe`, no installer needed |
-| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.1-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.1/TellusHive-0.3.1-macos-universal.zip) | `TellusHive.app`, one universal program |
+| macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.2-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.2/TellusHive-0.3.2-macos-universal.zip) | `TellusHive.app`, one universal program |
 
 The programs are not signed by Apple or Microsoft, so the first start needs one extra step. On
 macOS, unzip the file, move `TellusHive.app` to Applications, then right-click it and choose
 **Open** (or run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once). On Windows,
 unzip the folder and start `tellushive.exe`; if SmartScreen warns, choose **More info → Run
-anyway**. The 0.3.1 Windows build is made and tested on Windows, and the Mac build is tested on
-macOS, including a new user's first start.
+anyway**. The 0.3.1 Windows build is made and tested on Windows, and the 0.3.2 Mac build is tested
+on macOS, including a new user's first start. Windows stays at 0.3.1 until its 0.3.2 build follows.
+
+### What is new in 0.3.2
+
+The automatic set-up no longer connects an OpenRouter key that does not work. OpenRouter lists its
+models to anyone, so an expired or made-up key passed the scan, became the default model and
+failed only at the first message with HTTP 401. The scan now checks the key itself, lists a rejected
+key under **Not connected**, and Home says that no model is ready instead of naming the rejected
+one. Testing a new user's first start on macOS, as Finder starts the app, found the problem; the
+same test passed for a Mac with Claude Code, Codex and Antigravity signed in, a brand-new account,
+a local LM Studio server and a second start.
 
 ### What is new in 0.3.1
 
@@ -295,7 +306,7 @@ Start with the [architecture documentation](docs/architecture.md), which maps ea
 pipeline and the session log.
 
 ```sh
-cargo test --workspace     # 178 tests, no API key needed
+cargo test --workspace     # 179 tests, no API key needed
 ```
 
 The harness tests replace the model provider with a scripted adapter, so they cover the step
