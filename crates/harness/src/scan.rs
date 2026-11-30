@@ -136,7 +136,9 @@ impl Report {
                 let how = f.filter(|f| f.signed_in).map(|f| if f.detail.is_empty() { "signed in".to_string() } else { format!("signed in: {}", f.detail) }).unwrap_or_else(|| "not signed in".into());
                 out.push(format!("The agents use {} ({how}).", f.map(|f| f.label.clone()).unwrap_or_else(|| p.name.clone())));
             }
-            Some(p) if p.ready() && !p.unconfigured() => out.push(format!("The agents use {} on {}.", if s.default_model.is_empty() { "its default model".to_string() } else { s.default_model.clone() }, p.name)),
+            // a key in the environment makes the provider look ready, but the scan may have
+            // just seen that key rejected
+            Some(p) if p.ready() && !p.unconfigured() && !self.findings.iter().any(|f| f.name == p.name && matches!(f.state, State::Rejected(_))) => out.push(format!("The agents use {} on {}.", if s.default_model.is_empty() { "its default model".to_string() } else { s.default_model.clone() }, p.name)),
             _ => out.push("No model is ready yet: add an API key, start Ollama or LM Studio, or sign in to Claude Code, Codex or Antigravity, then press Scan for providers in Settings › Models.".into()),
         }
         let agents: Vec<String> = self.ready(Kind::Agent).filter(|f| f.signed_in).map(|f| f.label.clone()).collect();
@@ -727,6 +729,18 @@ mod tests {
         let n = Report::default().setup_note(&bare).join("\n");
         assert!(n.starts_with("No model is ready yet"), "{n}");
         assert!(n.contains("No plugin programs were found"), "{n}");
+
+        // a key that is there but was rejected is no model the agents can use
+        let mut keyed = bare.clone();
+        let name = keyed.default_provider.clone();
+        if let Some(p) = keyed.providers.iter_mut().find(|p| p.name == name) {
+            p.api_key = "sk-expired".into();
+        }
+        assert!(keyed.provider(&name).is_some_and(|p| p.ready()), "the key makes it look ready");
+        let rejected = Finding { name: name.clone(), label: "OpenRouter".into(), kind: Kind::Cloud, state: State::Rejected("HTTP 401: API key expired.".into()), source: String::new(), models: vec![], copy_key: None, key_env: None, base_url: String::new(), signed_in: false, detail: String::new() };
+        let n = Report { findings: vec![rejected], ..Default::default() }.setup_note(&keyed).join("\n");
+        assert!(n.starts_with("No model is ready yet"), "{n}");
+        assert!(n.contains("Not connected: OpenRouter (HTTP 401: API key expired.)"), "{n}");
     }
 
     #[test]

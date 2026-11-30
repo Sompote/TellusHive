@@ -223,6 +223,10 @@ pub fn env_var(name: &str) -> Option<String> {
 /// server that is not running).
 pub fn probe_models(base_url: &str, key: Option<&str>, timeout: Duration) -> Result<Vec<String>, String> {
     let a = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(3))).timeout(timeout).build();
+    // a public model list proves nothing about the key: ask the server about the key itself
+    if let (Some(k), Some(url)) = (key, key_check_url(base_url)) {
+        a.get(&url).set("Authorization", &format!("Bearer {k}")).call().map_err(http_error)?;
+    }
     let mut req = a.get(&format!("{}/models", base_url.trim_end_matches('/')));
     if let Some(k) = key {
         req = req.set("Authorization", &format!("Bearer {k}"));
@@ -237,6 +241,13 @@ pub fn probe_models(base_url: &str, key: Option<&str>, timeout: Duration) -> Res
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// The address that checks a key, for a server whose model list answers without one.
+/// OpenRouter lists its models to anyone, so an expired or made-up key passed the scan and
+/// failed only at the first message; its `/key` answers 401 for such a key.
+fn key_check_url(base_url: &str) -> Option<String> {
+    base_url.contains("openrouter.ai").then(|| format!("{}/key", base_url.trim_end_matches('/')))
 }
 
 /// Base URL of the Vast.ai preset until the engineer enters the instance's address.
@@ -966,6 +977,14 @@ mod tests {
         let p = Provider { base_url: format!("http://127.0.0.1:{port}/v1"), ..Provider::vllm() };
         assert_eq!(resolve_model(&p, "").unwrap(), "qwen3-32b");
         assert_eq!(resolve_model(&p, " ").unwrap(), "qwen3-32b", "asked once, then cached");
+    }
+
+    /// OpenRouter's model list is public, so its key is checked at `/key` instead.
+    #[test]
+    fn openrouter_key_is_checked_at_key() {
+        assert_eq!(key_check_url("https://openrouter.ai/api/v1/").as_deref(), Some("https://openrouter.ai/api/v1/key"));
+        assert_eq!(key_check_url("https://api.deepseek.com/v1"), None);
+        assert_eq!(key_check_url("http://127.0.0.1:11434/v1"), None);
     }
 
     #[test]
