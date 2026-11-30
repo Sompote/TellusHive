@@ -28,20 +28,49 @@ number, and the engineer checks the result. Click the picture to play it on the 
 
 ## Download
 
-Version 0.3.0 (developer preview), from the [release page](https://github.com/Sompote/TellusHive/releases/tag/v0.3.0):
+Version 0.3.1 for Windows and 0.3.0 for macOS (developer preview), from the release pages of
+[0.3.1](https://github.com/Sompote/TellusHive/releases/tag/v0.3.1) and
+[0.3.0](https://github.com/Sompote/TellusHive/releases/tag/v0.3.0):
 
 | System | Download | What it is |
 |---|---|---|
-| Windows 10 or 11, 64-bit | [TellusHive-0.3.0-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.0/TellusHive-0.3.0-windows-x64.zip) | `tellushive.exe`, no installer needed |
+| Windows 10 or 11, 64-bit | [TellusHive-0.3.1-windows-x64.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.1/TellusHive-0.3.1-windows-x64.zip) | `tellushive.exe`, no installer needed |
 | macOS 11 or newer, Apple silicon and Intel | [TellusHive-0.3.0-macos-universal.zip](https://github.com/Sompote/TellusHive/releases/download/v0.3.0/TellusHive-0.3.0-macos-universal.zip) | `TellusHive.app`, one universal program |
 
 The programs are not signed by Apple or Microsoft, so the first start needs one extra step. On
 macOS, unzip the file, move `TellusHive.app` to Applications, then right-click it and choose
 **Open** (or run `xattr -dr com.apple.quarantine /Applications/TellusHive.app` once). On Windows,
 unzip the folder and start `tellushive.exe`; if SmartScreen warns, choose **More info → Run
-anyway**. The 0.3.0 Windows build is cross-compiled on macOS and has not yet been tested on a
-Windows machine; if it misbehaves, [0.2.2](https://github.com/Sompote/TellusHive/releases/tag/v0.2.2)
-is the last Windows build made and tested on Windows.
+anyway**. The 0.3.1 Windows build is made and tested on Windows. The Mac download stays 0.3.0
+until its 0.3.1 build follows.
+
+### What is new in 0.3.1
+
+A Windows release, found by testing the whole app on Windows and by simulating a new user's first
+start, with a project folder named in Thai with a space and `&`.
+
+**A new user is set up and working in minutes.** Home now says what the first start connected (the
+model the agents use and its sign-in, the coding agents, the plugins switched on) or what to do
+when nothing usable was found. **Describe it** on Home sends the brief to the design office at once,
+names the project from the brief's first clause and keeps the brief as the project's description.
+Project mode with no bots offers **Make a project manager for me**, a bot on the default model set
+as the manager in one click.
+
+**Antigravity works as a model.** A step that continues a turn is told the tool calls already made
+on it, so an Antigravity bot no longer starts over after each early end (a delegated task in
+Project mode never finished; it now takes about two minutes). Antigravity's sign-in is checked with
+`agy models`, since it keeps its login in the Windows credential store, and the MCP servers in its
+settings are imported, which also gives a plugin such as CADCraft the program path it was missing.
+
+**Fixes.** Deleting a project failed with "being used by another process" until the window was
+restarted: the plugins ran in the project folder, and they are now ended when the window moves to
+another project or deletes it. The phone app's reply to the first message after `tellushive serve`
+started never ended. The token report counts the agents a coding agent delegated to, and the team
+list shows them working and done. `tellushive --help` prints the usage instead of opening the
+window. Upload names Windows cannot store are refused with the reason, the plain `--mcp` server no
+longer offers tools it cannot run, `TELLUSHIVE_HOME` also holds the standards library, buttons say
+**Show in Explorer**, and the Plugins details, the Details cards and the file viewer's title no
+longer run past their space.
 
 ### What is new in 0.3.0
 
@@ -267,7 +296,7 @@ Start with the [architecture documentation](docs/architecture.md), which maps ea
 pipeline and the session log.
 
 ```sh
-cargo test --workspace     # 169 tests, no API key needed
+cargo test --workspace     # 178 tests, no API key needed
 ```
 
 The harness tests replace the model provider with a scripted adapter, so they cover the step
