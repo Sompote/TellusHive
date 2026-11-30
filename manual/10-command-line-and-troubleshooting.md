@@ -13,13 +13,14 @@ tellushive plugins [--project DIR]            # the plugin tree and each plugin'
 tellushive scan [--apply]                     # the providers, coding agents and MCP servers on this computer
 tellushive --mcp --project DIR                # the engineering tools as an MCP server on stdio
 tellushive serve [--port 8796] [--token T]    # the bots over HTTP, for the iPhone app
+tellushive --help                             # these commands
 ```
 
-`run` continues the same conversation as the window's for that project's team and prints every step, the files made and a token report at the end, so it suits scripted checks. `--mcp` offers TellusHive's own tools (calculations, the standards library and the rest) to another agent such as Claude Code, which is different from the bots' MCP server described in [chapter 6](06-plugins-and-mcp.md). `scan` lists what the scan of [chapter 7](07-models-and-providers.md) finds, without printing any key, and `scan --apply` connects it as the window does on its first start.
+`run` continues the same conversation as the window's for that project's team and prints every step, the files made and a token report at the end, so it suits scripted checks. `--mcp` offers TellusHive's own tools (calculations, the standards library and the rest) to another agent such as Claude Code, which is different from the bots' MCP server described in [chapter 6](06-plugins-and-mcp.md). It leaves out `run_python`, so the other agent's own permission settings decide whether code runs, and the tools that change the project's standards and plugins, which only an agent of TellusHive may use. `scan` lists what the scan of [chapter 7](07-models-and-providers.md) finds, without printing any key, and `scan --apply` connects it as the window does on its first start.
 
 ## Where TellusHive keeps its files
 
-The data folder holds what is shared by all projects. On macOS it is `~/Library/Application Support/TellusHive`, on Windows `%APPDATA%\TellusHive`, and on Linux `~/.local/share/TellusHive`, and the environment variable `TELLUSHIVE_HOME` moves it anywhere else. It contains `settings.json` (providers, keys, plugins and limits, readable only by you), `bots/` with one folder per bot (its settings, picture and, by default, its own workspace), `teams/`, `templates/`, `standards/` (the indexed library) and `skills/`.
+The data folder holds what is shared by all projects. On macOS it is `~/Library/Application Support/TellusHive`, on Windows `%APPDATA%\TellusHive`, and on Linux `~/.local/share/TellusHive`, and the environment variable `TELLUSHIVE_HOME` moves all of it, the standards library included, anywhere else, for example to try a set-up without touching your own. It contains `settings.json` (providers, keys, plugins and limits, readable only by you), `bots/` with one folder per bot (its settings, picture and, by default, its own workspace), `teams/`, `templates/`, `standards/` (the indexed library) and `skills/`.
 
 Each project is its own folder, under `~/Documents/TellusHive` by default ([chapter 4](04-projects.md)). Its `sessions/` folder holds one log per agent session in JSON Lines, which records every message, tool call and result, and it is the place to look when you want to know exactly what an agent did. Starting a new conversation keeps the old logs.
 
@@ -33,7 +34,11 @@ Each project is its own folder, under `~/Documents/TellusHive` by default ([chap
 
 **A run takes too long.** Turn thinking off for routine agents, give each agent only the tools and plugins it uses, set a **Time limit** per agent in **Teams**, and check the limits under **Settings › General**. A bot that works alone answers small questions much faster than a whole team.
 
-**An agent cannot save a file on Windows.** Windows cannot store a file name that contains `< > : " | ? *`, that is a device name such as `CON` or `NUL`, or that ends in a dot or a space, so TellusHive refuses such a name with the reason and the agent picks another one. Ask the agent to rename the file if it keeps trying.
+**An agent cannot save a file on Windows.** Windows cannot store a file name that contains `< > : " | ? *`, that is a device name such as `CON` or `NUL`, or that ends in a dot or a space, so TellusHive refuses such a name with the reason and the agent picks another one. Ask the agent to rename the file if it keeps trying. A file with such a name sent from the iPhone app is refused the same way; rename it and send it again.
+
+**A project cannot be deleted ("being used by another process").** TellusHive ends its own plugins before it moves a project to the Recycle Bin, so another program has the folder open: an Explorer window showing it, a terminal whose current folder is in it, or an analysis program you opened yourself. Close it and delete the project again.
+
+**Antigravity shows "installed, not signed in".** Click **Sign in** under **Settings › Coding agents**, or run `agy` once in a terminal and sign in with Google, then press **Scan for coding agents**. TellusHive takes Antigravity as signed in when `agy models` lists its models.
 
 **A link in the chat does not open.** The chat opens only files inside the project folder that exist, and it never opens programs or scripts. The message above the message box says why a link was refused, and you can always open the file from the project folder with **Show in Finder**.
 

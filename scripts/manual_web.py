@@ -9,7 +9,7 @@ import markdown, re, os, html, shutil, glob
 REPO=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); MAN=REPO+"/manual"; OUT=REPO+"/web/manual"
 os.makedirs(OUT+"/images",exist_ok=True)
 for f in os.listdir(MAN+"/images"): shutil.copy(MAN+"/images/"+f, OUT+"/images/"+f)
-VER=re.search(r'^version = "([^"]+)"',open(REPO+"/Cargo.toml").read(),re.M).group(1)
+VER=re.search(r'^version = "([^"]+)"',open(REPO+"/Cargo.toml",encoding="utf-8").read(),re.M).group(1)
 PDF=f"TellusHive-manual-{VER}.pdf"
 PAGES,SIZE="",""
 if os.path.isfile(MAN+"/manual.pdf"):
@@ -23,7 +23,7 @@ files=["01-getting-started.md","02-bots.md","03-teams-and-agents.md","04-project
 slug=lambda t: re.sub(r'[^a-z0-9]+','-',t.lower()).strip('-')
 anchor={}
 for f in files:
-    anchor[f]=slug(open(MAN+"/"+f).readline().lstrip("# ").strip())
+    anchor[f]=slug(open(MAN+"/"+f,encoding="utf-8").readline().lstrip("# ").strip())
 def fix_links(s):
     def rep(m):
         label,target=m.group(1),m.group(2)
@@ -44,12 +44,12 @@ def to_html(md, sec):
     h=re.sub(r'<h2>(.*?)</h2>',lambda m:f'<h3 id="{sec}--{slug(re.sub("<[^>]+>","",m.group(1)))}">{m.group(1)}</h3>',h)
     h=h.replace('<table>','<div class="tbl"><table>').replace('</table>','</table></div>')
     return h
-intro=open(MAN+"/README.md").read()
+intro=open(MAN+"/README.md",encoding="utf-8").read()
 intro_body=intro.split("## Chapters")[0].split("\n",1)[1].replace("![The Bots workspace, with four bots in the rail and a chat with the bot Arun](images/bots-chat.webp)","")
 before=intro.split("## Before you rely on a result")[1]
 toc="";body=""
 for f in files:
-    md=open(MAN+"/"+f).read(); title=md.splitlines()[0].lstrip("# ").strip(); sec=anchor[f]
+    md=open(MAN+"/"+f,encoding="utf-8").read(); title=md.splitlines()[0].lstrip("# ").strip(); sec=anchor[f]
     subs=re.findall(r'^## (.+)$',md,flags=re.M)
     toc+=f'<li><a href="#{sec}">{html.escape(title)}</a><ol>'+"".join(f'<li><a href="#{sec}--{slug(s)}">{html.escape(s)}</a></li>' for s in subs)+'</ol></li>'
     body+=f'<section class="ch">{to_html(md,sec)}</section>'
@@ -100,6 +100,6 @@ page=f'''<!doctype html>
 </body>
 </html>
 '''
-open(OUT+"/index.html","w").write(page)
+open(OUT+"/index.html","w",encoding="utf-8",newline="\n").write(page)
 
 print("web manual", VER, PAGES, SIZE)

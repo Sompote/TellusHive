@@ -5,18 +5,22 @@ Usage: scripts/manual_pdf.py [date]   e.g. scripts/manual_pdf.py "29 November 20
 """
 import re,sys,os
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-W=open(root+'/web/manual/index.html').read()
+W=open(root+'/web/manual/index.html',encoding='utf-8').read()
 body=W[W.index('<section class="ch">'):W.index('<p class="man__end')]
 body=body.replace(' loading="lazy"','')
 intro=re.search(r'<h1 class="man__title">Using TellusHive</h1>\s*(<p>.*?</p>)',W,re.S).group(1)
 note=re.search(r'(<div class="man__note">.*?</div>)',W,re.S).group(1)
 chs=re.findall(r'<h2 class="ch-title" id="([^"]+)">([^<]+)</h2>',body)
 toc=''.join(f'<li><a href="#{i}">{t}</a></li>' for i,t in chs)
-ver=re.search(r'^version = "([^"]+)"',open(root+'/Cargo.toml').read(),re.M).group(1)
-import datetime, subprocess, tempfile
-date=sys.argv[1] if len(sys.argv)>1 else datetime.date.today().strftime('%-d %B %Y')
+ver=re.search(r'^version = "([^"]+)"',open(root+'/Cargo.toml',encoding='utf-8').read(),re.M).group(1)
+import datetime, subprocess, tempfile, pathlib, shutil
+_d=datetime.date.today()
+# no %-d: Windows' strftime does not know it
+date=sys.argv[1] if len(sys.argv)>1 else f"{_d.day} {_d:%B %Y}"
+# file:///C:/… on Windows, file:///Users/… on macOS
+uri=pathlib.Path(root).as_uri()
 html=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>TellusHive user manual</title>
-<base href="file://{root}/web/manual/">
+<base href="{uri}/web/manual/">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
 @page {{ size:A4; margin:22mm 20mm 20mm 20mm;
@@ -52,15 +56,25 @@ tr {{ break-inside:avoid; }}
 ul,ol {{ padding-left:6mm; margin:0 0 3mm; }} li {{ margin:0 0 1.5mm; }}
 .man__note {{ background:#fdf6e3; border:1px solid #efdfb0; border-radius:1.5mm; padding:3mm 4mm; font-size:9.5pt; margin-top:6mm; }}
 </style></head><body>
-<div class="cover"><img class="icon" src="file://{root}/brand/tellushive_icon_1024.png">
+<div class="cover"><img class="icon" src="{uri}/brand/tellushive_icon_1024.png">
 <h1>TellusHive<br>User manual</h1><p class="sub">An AI design team for civil engineers</p>
 <p class="ver">Version {ver} &middot; {date} &middot; github.com/Sompote/TellusHive</p>
 <img class="shot" src="images/bots-chat.webp"></div>
 <div class="toc-page"><h1 class="toc">Contents</h1>{intro}<ol class="toc">{toc}</ol>{note}</div>
 {body}</body></html>'''
 tmp=os.path.join(tempfile.mkdtemp(),"manual_print.html")
-open(tmp,'w').write(html)
-chrome={"darwin":"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}.get(sys.platform,"google-chrome")
+open(tmp,'w',encoding='utf-8').write(html)
+def find_chrome():
+    if sys.platform=="darwin":
+        return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if sys.platform=="win32":
+        # Chrome, else Edge (the same engine, on every Windows 10 and 11)
+        for base in [os.environ.get(k,"") for k in ("PROGRAMFILES","PROGRAMFILES(X86)","LOCALAPPDATA")]:
+            for rel in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"):
+                if base and os.path.isfile(os.path.join(base,rel)):
+                    return os.path.join(base,rel)
+    return shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome"
+chrome=find_chrome()
 subprocess.run([chrome,"--headless","--disable-gpu","--no-pdf-header-footer","--allow-file-access-from-files","--virtual-time-budget=15000",f"--print-to-pdf={root}/manual/manual.pdf",tmp],stderr=subprocess.DEVNULL,check=True)
 from pypdf import PdfReader
 print("manual.pdf", ver, len(PdfReader(root+"/manual/manual.pdf").pages), "pages")
