@@ -58,6 +58,8 @@ pub struct ProjectView {
     /// A project folder on its way to the Trash (the move runs off the window's thread).
     trashing: Option<std::sync::mpsc::Receiver<String>>,
     pub tree: crate::files::FileTree,
+    /// A starter bot just made for someone with none, to become the project manager.
+    starter: Option<String>,
 }
 
 impl Default for ProjectView {
@@ -76,6 +78,7 @@ impl Default for ProjectView {
             spec_at: None,
             trashing: None,
             tree: crate::files::FileTree::new(PathBuf::new()),
+            starter: None,
         }
     }
 }
@@ -552,12 +555,22 @@ impl App {
         });
         if self.bots.bots.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("You have no bots yet. Make one in Bot mode, then come back.").color(t.text_dim));
-                if ui.add(chrome::primary_button("Go to Bot mode")).clicked() {
+                ui.label(RichText::new("You have no bots yet. TellusHive can make a project manager for you, on the default model, or you can make your own bot in Bot mode.").color(t.text_dim));
+                ui.add_space(6.0);
+                if ui.add(chrome::primary_button("Make a project manager for me")).clicked() {
+                    match self.bots.starter_manager() {
+                        Ok(id) => self.pview.starter = Some(id),
+                        Err(e) => self.status = e,
+                    }
+                }
+                if ui.button("Go to Bot mode").clicked() {
                     self.ws = Ws::Bots;
                 }
             });
-            return false;
+            // the new bot becomes the manager below, as one chosen from the cards would
+            if self.pview.starter.is_none() {
+                return false;
+            }
         }
         let w = 260.0;
         let avail = ui.available_width();
@@ -597,7 +610,7 @@ impl App {
                 });
             }
         });
-        let Some(id) = chosen else { return false };
+        let Some(id) = chosen.or_else(|| self.pview.starter.take()) else { return false };
         let info = &mut self.project.info;
         info.manager = id.clone();
         // the manager is not also a member

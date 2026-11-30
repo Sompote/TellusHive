@@ -168,6 +168,11 @@ pub struct App {
     /// The provider scan in flight: started on launch for a new user or a default model that
     /// cannot run (`auto`), or by a Scan button.
     scan_rx: Option<(std::sync::mpsc::Receiver<th_harness::scan::Report>, bool)>,
+    /// The scan running now was started by the program itself (first start, or a default
+    /// model that cannot run), not by a button.
+    scan_auto: bool,
+    /// What the automatic set-up did, shown on Home until the engineer closes it.
+    setup_note: Option<Vec<String>>,
     /// Project mode: the diagram's view state and the manager's run of the open project.
     pview: project_mode::ProjectView,
     pm: Option<project_mode::PmRun>,
@@ -245,6 +250,8 @@ impl App {
             tpl_prompt: String::new(),
             cad_rx: None,
             scan_rx: None,
+            scan_auto: false,
+            setup_note: None,
             pview: project_mode::ProjectView::default(),
             pm: None,
             windows: Default::default(),
@@ -394,6 +401,7 @@ impl App {
             ctx.request_repaint();
         });
         self.scan_rx = Some((rx, scan));
+        self.scan_auto = auto;
         self.set_view.scanning = scan;
     }
 
@@ -408,6 +416,11 @@ impl App {
         }
         let before = self.settings.clone();
         th_harness::scan::apply(&mut self.settings, &mut r);
+        // Home has no status bar: the engineer sees what the automatic set-up did there
+        if self.scan_auto {
+            self.setup_note = Some(r.setup_note(&self.settings));
+            self.scan_auto = false;
+        }
         self.status = if r.applied.is_empty() { r.summary() } else { format!("{}. Connected: {}", r.summary(), r.applied.join("; ")) };
         self.set_view.last_scan = Some(r);
         if self.settings != before {
@@ -1350,6 +1363,32 @@ impl App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(visible);
                 ui.set_min_width(visible);
+                if let Some(lines) = self.setup_note.clone() {
+                    let mut close = false;
+                    egui::Frame::NONE.fill(t.accent_soft).corner_radius(10).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                        ui.set_width(visible - 32.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("TellusHive set itself up").font(medium_font(15.0)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("Got it").clicked() {
+                                    close = true;
+                                }
+                                if ui.button("Settings").clicked() {
+                                    self.ws = Ws::Settings;
+                                    close = true;
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        for l in &lines {
+                            ui.add(egui::Label::new(RichText::new(format!("• {l}")).size(12.5).color(t.text)).wrap());
+                        }
+                    });
+                    if close {
+                        self.setup_note = None;
+                    }
+                    ui.add_space(18.0);
+                }
                 ui.label(RichText::new("Start a project").font(medium_font(26.0)));
                 ui.add_space(14.0);
                 let templates: [(&str, &str, Thumb, &str); 4] = [
@@ -1471,11 +1510,18 @@ impl App {
                     let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui.add_enabled(!self.home_ask.trim().is_empty(), chrome::primary_button("Start design").fill(t.accent).min_size(egui::vec2(128.0, 38.0))).clicked() || go) && !self.home_ask.trim().is_empty() {
                         let ask = std::mem::take(&mut self.home_ask);
-                        let name: String = ask.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
-                        match self.new_project_named(&name) {
+                        match self.new_project_named(&project_name_from_brief(&ask)) {
                             Ok(()) => {
-                                self.chat.set_input(&ask);
+                                // the brief is the project's description, and it goes to the
+                                // design office at once ("takes it from there")
+                                self.project.info.description = th_harness::project::clip(ask.trim(), 400);
+                                let _ = self.project.save();
+                                if let Ok(mut e) = self.engine.project.write() {
+                                    *e = self.project.clone();
+                                }
                                 self.ws = Ws::Design;
+                                let engine = self.engine.clone();
+                                self.chat.send_text(&engine, ui.ctx(), &ask);
                             }
                             Err(e) => self.status = e,
                         }
@@ -1644,6 +1690,48 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
         ctx.request_repaint();
+    }
+}
+
+/// A project name made from a design brief: its first clause, without the opening verb and
+/// article ("Check the bearing resistance of a pad…" → "Bearing resistance of a pad…"),
+/// at most 48 characters, cut at a word and not ending on a word such as "of" or "a".
+fn project_name_from_brief(brief: &str) -> String {
+    const VERBS: [&str; 12] = ["check", "design", "calculate", "compute", "analyse", "analyze", "find", "size", "verify", "assess", "estimate", "determine"];
+    const SMALL: [&str; 14] = ["the", "a", "an", "of", "at", "on", "to", "in", "for", "with", "and", "or", "x", "by"];
+    // the first clause: up to , ; : ( or a line break, or a full stop that ends a sentence
+    // (not the one in 2.5)
+    let b = brief.trim();
+    let cs: Vec<(usize, char)> = b.char_indices().collect();
+    let end = cs
+        .iter()
+        .enumerate()
+        .find(|(k, (_, c))| matches!(c, ',' | ';' | ':' | '\n' | '(') || (*c == '.' && cs.get(k + 1).is_none_or(|(_, n)| n.is_whitespace())))
+        .map(|(_, (i, _))| *i)
+        .unwrap_or(b.len());
+    let first = b[..end].trim();
+    let mut words: Vec<&str> = first.split_whitespace().collect();
+    if words.first().is_some_and(|w| VERBS.contains(&w.to_lowercase().as_str())) {
+        words.remove(0);
+    }
+    while words.first().is_some_and(|w| ["the", "a", "an"].contains(&w.to_lowercase().as_str())) {
+        words.remove(0);
+    }
+    let mut out: Vec<&str> = vec![];
+    for w in words {
+        if out.iter().map(|x| x.chars().count() + 1).sum::<usize>() + w.chars().count() > 48 {
+            break;
+        }
+        out.push(w);
+    }
+    while out.last().is_some_and(|w| SMALL.contains(&w.to_lowercase().as_str())) {
+        out.pop();
+    }
+    let name = out.join(" ");
+    let mut c = name.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => format!("Project {}", th_harness::tools::today()),
     }
 }
 
@@ -1920,5 +2008,20 @@ impl eframe::App for App {
         self.chat.stop();
         self.flush(true);
         self.chat.save(&self.project.dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_names_from_briefs() {
+        assert_eq!(project_name_from_brief("Check the bearing resistance of a 2.5 x 2.5 m square pad footing at 1.2 m depth on dense sand, phi'k 34 deg"), "Bearing resistance of a 2.5 x 2.5 m square pad");
+        assert_eq!(project_name_from_brief("a 3 m embankment on 12 m of soft Bangkok clay: stability and settlement"), "3 m embankment on 12 m of soft Bangkok clay");
+        assert_eq!(project_name_from_brief("Design a simply supported RC beam, span 6 m"), "Simply supported RC beam");
+        assert_eq!(project_name_from_brief("ออกแบบฐานรากแผ่ ขนาด 2 x 2 ม."), "ออกแบบฐานรากแผ่ ขนาด 2 x 2 ม");
+        assert!(project_name_from_brief("   ").starts_with("Project "));
+        assert!(project_name_from_brief("the of a").starts_with("Project "));
     }
 }

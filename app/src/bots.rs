@@ -297,6 +297,22 @@ impl BotsView {
         }
     }
 
+    /// A first bot for someone who has none, made from Project mode: a project manager on the
+    /// default model, which plans the work and hands it to the members of the diagram.
+    /// Returns its id.
+    pub fn starter_manager(&mut self) -> Result<String, String> {
+        let mut b = Bot::new("Project manager");
+        b.mode = BotMode::Solo;
+        b.tagline = "Plans the work and hands it out".into();
+        b.character = CHARACTERS[0].2.to_string();
+        b.color = "#7b4fd6".into();
+        b.call_any = false;
+        b.save()?;
+        let id = b.id.clone();
+        self.bots.push(b);
+        Ok(id)
+    }
+
     fn new_bot(&mut self, mode: BotMode, _settings: &Settings) {
         let n = self.bots.len() + 1;
         let (name, tagline, character) = match mode {

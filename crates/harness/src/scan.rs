@@ -118,6 +118,48 @@ impl Report {
     pub fn ready(&self, kind: Kind) -> impl Iterator<Item = &Finding> {
         self.findings.iter().filter(move |f| f.kind == kind && f.state == State::Ready)
     }
+    /// What an automatic set-up did, in a few lines for the engineer (shown once on Home after
+    /// the first start): the model the agents will use, the coding agents and their sign-in,
+    /// other providers, rejected keys, the plugins switched on, and what to do when nothing
+    /// usable was found.
+    pub fn setup_note(&self, s: &Settings) -> Vec<String> {
+        let mut out = vec![];
+        let agent = |name: &str| self.findings.iter().find(|f| f.kind == Kind::Agent && f.name == name);
+        match s.provider(&s.default_provider) {
+            Some(p) if p.is_cli() => {
+                let exe = match p.base_url.as_str() {
+                    "cli://agy" => "agy",
+                    "cli://codex" => "codex",
+                    _ => "claude",
+                };
+                let f = agent(exe);
+                let how = f.filter(|f| f.signed_in).map(|f| if f.detail.is_empty() { "signed in".to_string() } else { format!("signed in: {}", f.detail) }).unwrap_or_else(|| "not signed in".into());
+                out.push(format!("The agents use {} ({how}).", f.map(|f| f.label.clone()).unwrap_or_else(|| p.name.clone())));
+            }
+            Some(p) if p.ready() && !p.unconfigured() => out.push(format!("The agents use {} on {}.", if s.default_model.is_empty() { "its default model".to_string() } else { s.default_model.clone() }, p.name)),
+            _ => out.push("No model is ready yet: add an API key, start Ollama or LM Studio, or sign in to Claude Code, Codex or Antigravity, then press Scan for providers in Settings › Models.".into()),
+        }
+        let agents: Vec<String> = self.ready(Kind::Agent).filter(|f| f.signed_in).map(|f| f.label.clone()).collect();
+        if !agents.is_empty() {
+            out.push(format!("Coding agents signed in: {}.", agents.join(", ")));
+        }
+        let unsigned: Vec<String> = self.ready(Kind::Agent).filter(|f| !f.signed_in).map(|f| f.label.clone()).collect();
+        if !unsigned.is_empty() {
+            out.push(format!("Installed but not signed in: {} (Sign in under Settings › Coding agents).", unsigned.join(", ")));
+        }
+        let others: Vec<String> = self.findings.iter().filter(|f| f.kind != Kind::Agent && f.state == State::Ready).map(|f| f.label.clone()).collect();
+        if !others.is_empty() {
+            out.push(format!("Model providers connected: {}.", others.join(", ")));
+        }
+        let bad: Vec<String> = self.findings.iter().filter_map(|f| if let State::Rejected(e) = &f.state { Some(format!("{} ({e})", f.label)) } else { None }).collect();
+        if !bad.is_empty() {
+            out.push(format!("Not connected: {}.", bad.join("; ")));
+        }
+        let on: Vec<&str> = s.plugins.iter().filter(|p| p.enabled).map(|p| p.name.as_str()).collect();
+        out.push(if on.is_empty() { "No plugin programs were found; add them under Settings › Plugins & MCP.".to_string() } else { format!("Plugins switched on: {}.", on.join(", ")) });
+        out
+    }
+
     /// One line for the status bar.
     pub fn summary(&self) -> String {
         let names: Vec<&str> = self.findings.iter().filter(|f| f.state == State::Ready).map(|f| f.label.as_str()).collect();
@@ -659,6 +701,32 @@ mod tests {
         let m = parse_reg(t);
         assert_eq!(m.get("GEMINI_API_KEY").map(String::as_str), Some("AIza x"));
         assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn the_setup_note_says_what_was_connected_and_what_to_do() {
+        let agent = |name: &str, label: &str, signed_in: bool, detail: &str| Finding { name: name.into(), label: label.into(), kind: Kind::Agent, state: State::Ready, source: String::new(), models: vec![], copy_key: None, key_env: None, base_url: String::new(), signed_in, detail: detail.into() };
+        let mut s = Settings::default();
+        s.default_provider = "claude-code".into();
+        s.default_model.clear();
+        for p in s.plugins.iter_mut() {
+            p.enabled = p.name == "tellus" || p.name == "cadcraft";
+        }
+        let r = Report { findings: vec![agent("claude", "Claude Code", true, "Claude team plan"), agent("agy", "Antigravity", false, "")], ..Default::default() };
+        let n = r.setup_note(&s).join("\n");
+        assert!(n.contains("The agents use Claude Code (signed in: Claude team plan)."), "{n}");
+        assert!(n.contains("Coding agents signed in: Claude Code."), "{n}");
+        assert!(n.contains("Installed but not signed in: Antigravity"), "{n}");
+        assert!(n.contains("Plugins switched on: tellus, cadcraft."), "{n}");
+
+        // nothing usable: say what to do
+        let mut bare = Settings::default();
+        for p in bare.plugins.iter_mut() {
+            p.enabled = false;
+        }
+        let n = Report::default().setup_note(&bare).join("\n");
+        assert!(n.starts_with("No model is ready yet"), "{n}");
+        assert!(n.contains("No plugin programs were found"), "{n}");
     }
 
     #[test]

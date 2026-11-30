@@ -749,6 +749,39 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_a_coding_agent_delegated_to_start_and_end() {
+        let dir = std::env::temp_dir().join(format!("th_children_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |id: &str, agent: &str, parent: &str, task: &str| json!({"seq":1,"ts":0,"type":"session/start","id":id,"agent":agent,"label":task,"parent":parent,"depth":0}).to_string();
+        let reply = |t: &str| json!({"seq":2,"ts":0,"type":"assistant/message","text":t,"finish":"stop","provider":"x","model":"m","usage":{"prompt":1,"completion":1,"cached":0}}).to_string();
+        let end = json!({"seq":3,"ts":0,"type":"turn/end","turn":1,"reason":"completed"}).to_string();
+        let names = HashMap::from([("designer".to_string(), "Designer".to_string()), ("checker".to_string(), "Checker".to_string())]);
+        let mut w = ChildWatch::new(dir.clone(), "coordinator-tools-2".into(), 0, names);
+        assert!(w.poll(false).is_empty(), "nothing yet");
+
+        std::fs::write(dir.join("designer-3.jsonl"), start("designer-3", "designer", "coordinator-tools-2", "Run bearing_ec7")).unwrap();
+        std::fs::write(dir.join("designer-tools-4.jsonl"), start("designer-tools-4", "designer", "designer-3", "tools")).unwrap();
+        std::fs::write(dir.join("other-9.jsonl"), start("other-9", "drafter", "elsewhere", "x")).unwrap();
+        let ev = w.poll(false);
+        assert_eq!(ev.len(), 1, "the designer starts; its tool session and another tree do not");
+        assert!(matches!(&ev[0], Event::AgentStart { agent, depth: 1, task, .. } if agent == "Designer" && task == "Run bearing_ec7"));
+
+        std::fs::write(dir.join("checker-5.jsonl"), start("checker-5", "checker", "designer-tools-4", "Check it")).unwrap();
+        let ev = w.poll(false);
+        assert!(matches!(&ev[..], [Event::AgentStart { agent, depth: 2, .. }] if agent == "Checker"), "a grandchild, one level deeper");
+
+        std::fs::write(dir.join("designer-3.jsonl"), [start("designer-3", "designer", "coordinator-tools-2", "Run bearing_ec7"), reply("utilisation 0.45"), end.clone()].join("\n")).unwrap();
+        let ev = w.poll(false);
+        assert!(matches!(&ev[..], [Event::AgentDone { agent, answer, .. }] if agent == "Designer" && answer == "utilisation 0.45"));
+        assert!(w.poll(false).is_empty(), "each start and end once");
+
+        let ev = w.poll(true);
+        assert!(matches!(&ev[..], [Event::AgentDone { agent, .. }] if agent == "Checker"), "the run's end closes an agent still open");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn tool_names_are_valid() {
         assert_eq!(tool_name("tellus 2d", "get.results"), "tellus_2d__get_results");
     }
@@ -908,9 +941,100 @@ fn descendant_usage(dir: &std::path::Path, root: &str) -> Vec<CallUsage> {
     out
 }
 
+/// Run numbers for the agents a coding agent delegated to (they run in its tool server, so
+/// they have none in this engine); far above the engine's own, so the two never meet.
+static CHILD_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 48);
+
+/// Watches the session files of the agents a coding agent delegated to, which run in its tool
+/// server (another process), and tells the window when each starts and ends, so the team
+/// list shows them working and done as it does for agents run here.
+struct ChildWatch {
+    dir: PathBuf,
+    root: String,
+    base_depth: usize,
+    names: HashMap<String, String>,
+    /// session id → (parent, agent id, task, file)
+    sessions: HashMap<String, (String, String, String, PathBuf)>,
+    /// session id → (run number, shown name, ended)
+    started: HashMap<String, (u64, String, bool)>,
+}
+
+impl ChildWatch {
+    fn new(dir: PathBuf, root: String, base_depth: usize, names: HashMap<String, String>) -> ChildWatch {
+        ChildWatch { dir, root, base_depth, names, sessions: HashMap::new(), started: HashMap::new() }
+    }
+
+    /// How many agent sessions (not tool sessions) lie between the root and `id`, itself included.
+    fn depth_of(&self, id: &str) -> Option<usize> {
+        let mut n = 0;
+        let mut cur = id.to_string();
+        for _ in 0..64 {
+            if cur == self.root {
+                return Some(n);
+            }
+            let (parent, ..) = self.sessions.get(&cur)?;
+            if !cur.contains("-tools-") {
+                n += 1;
+            }
+            cur = parent.clone();
+        }
+        None
+    }
+
+    /// The start and end events since the last poll; `last` ends every agent still open.
+    fn poll(&mut self, last: bool) -> Vec<Event> {
+        use std::io::BufRead;
+        let mut out = vec![];
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                let path = e.path();
+                let Some(id) = path.file_stem().map(|s| s.to_string_lossy().to_string()) else { continue };
+                if path.extension().is_none_or(|x| x != "jsonl") || self.sessions.contains_key(&id) {
+                    continue;
+                }
+                let Ok(f) = std::fs::File::open(&path) else { continue };
+                let mut first = String::new();
+                let _ = std::io::BufReader::new(f).read_line(&mut first);
+                // a file whose first line is not written yet is read again next time
+                let Ok(v) = serde_json::from_str::<Value>(first.trim()) else { continue };
+                let parent = v["parent"].as_str().unwrap_or("").to_string();
+                self.sessions.insert(id, (parent, v["agent"].as_str().unwrap_or("").to_string(), v["label"].as_str().unwrap_or("").to_string(), path));
+            }
+        }
+        let ids: Vec<String> = self.sessions.keys().filter(|id| !id.contains("-tools-") && !self.started.contains_key(*id)).cloned().collect();
+        for id in ids {
+            let Some(depth) = self.depth_of(&id) else { continue };
+            let (_, agent, task, _) = &self.sessions[&id];
+            let name = self.names.get(agent).cloned().unwrap_or_else(|| agent.clone());
+            let run = CHILD_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            out.push(Event::AgentStart { run, agent: name.clone(), depth: self.base_depth + depth, task: clip(task, 400) });
+            self.started.insert(id, (run, name, false));
+        }
+        let open: Vec<String> = self.started.iter().filter(|(_, s)| !s.2).map(|(id, _)| id.clone()).collect();
+        for id in open {
+            let text = std::fs::read_to_string(&self.sessions[&id].3).unwrap_or_default();
+            let ended = text.contains("\"type\":\"turn/end\"");
+            if ended || last {
+                let answer = text
+                    .lines()
+                    .rev()
+                    .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                    .find(|v| v["type"] == "assistant/message" && v["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
+                    .and_then(|v| v["text"].as_str().map(String::from))
+                    .unwrap_or_default();
+                let (run, name, _) = self.started[&id].clone();
+                out.push(Event::AgentDone { run, agent: name.clone(), answer });
+                self.started.insert(id, (run, name, true));
+            }
+        }
+        out
+    }
+}
+
 /// Follows the tool session the program's MCP server writes and copies its calls and results
 /// into the calling agent's session (as `cli:` calls: logged and shown, not model history).
-fn mirror(path: PathBuf, to: Arc<Agent>, done: Arc<std::sync::atomic::AtomicBool>) {
+/// With `children`, also tells the window about the agents it delegated to.
+fn mirror(path: PathBuf, to: Arc<Agent>, done: Arc<std::sync::atomic::AtomicBool>, mut children: Option<(ChildWatch, Arc<Domain>)>) {
     use std::io::{Read, Seek, SeekFrom};
     use std::sync::atomic::Ordering;
     let mut pos = 0u64;
@@ -937,6 +1061,11 @@ fn mirror(path: PathBuf, to: Arc<Agent>, done: Arc<std::sync::atomic::AtomicBool
                     to.session.append(EventBody::ToolResult { id: format!("cli:{id}"), name, text, is_error, meta });
                 }
                 _ => {}
+            }
+        }
+        if let Some((w, d)) = children.as_mut() {
+            for e in w.poll(finished) {
+                d.send(e);
             }
         }
         if finished {
@@ -981,7 +1110,10 @@ impl th_hive::LlmAdapter for CliAdapter {
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let follower = {
             let (path, to, done) = (project.dir.join("sessions").join(format!("{tools_sid}.jsonl")), agent.clone(), done.clone());
-            std::thread::spawn(move || mirror(path, to, done))
+            let names: HashMap<String, String> = self.d.team().agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
+            let watch = ChildWatch::new(project.dir.join("sessions"), tools_sid.clone(), agent.depth, names);
+            let d = self.d.clone();
+            std::thread::spawn(move || mirror(path, to, done, Some((watch, d))))
         };
         let r = external::run_job(which, &cfg, &external::Job { prompt: &prompt, workdir: &workdir, project: &project.dir, mcp: Some(mcp), model: &req.model, mcp_only: true }, cancel);
         done.store(true, std::sync::atomic::Ordering::Relaxed);
